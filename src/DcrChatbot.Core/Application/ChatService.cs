@@ -2,9 +2,11 @@ using DcrChatbot.Core.Application.DcrEngine;
 using DcrChatbot.Core.Application.Drafts;
 using DcrChatbot.Core.Application.Dtos;
 using DcrChatbot.Core.Application.Modes;
+using DcrChatbot.Core.Application.Routing;
 using DcrChatbot.Core.Application.Tracing;
 using DcrChatbot.Core.Domain.Entities;
 using DcrChatbot.Core.Domain.Enums;
+using DcrChatbot.Core.Domain.ValueObjects;
 using DcrChatbot.Core.Interfaces;
 using DcrChatbot.Core.Options;
 using Microsoft.Extensions.Logging;
@@ -24,11 +26,14 @@ public sealed class ChatService(
     ISessionStore sessionStore,
     IOptions<LlmOptions> llmOptions,
     TurnTrace trace,
+    GraphCatalog graphCatalog,
     ILogger<ChatService> logger) : IChatService
 {
     private readonly LlmOptions llmOptions = llmOptions.Value;
     private readonly SimulationSync simulation = new(dcrRepository, sessionStore);
     private readonly LlmOnlyConversation llmOnly = new(llmService, llmOptions.Value, trace);
+    private readonly GraphRouter graphRouter = new(llmService, llmOptions.Value);
+    private readonly GraphActivation graphActivation = new(dcrRepository, sessionStore);
     private readonly IDcrReplyStrategy strictReplies = new StrictReplies();
     private readonly IDcrReplyStrategy guidedReplies = new GuidedReplies(llmService, llmOptions.Value, logger);
 
@@ -36,7 +41,15 @@ public sealed class ChatService(
         ChatRequest request,
         CancellationToken cancellationToken = default)
     {
-        var graphId = RequireValue(request.GraphId, "GraphId er påkrævet ved start af en samtale.");
+        // Uden GraphId er det den generelle chatbot: grafen findes ud fra
+        // borgerens første besked. Med GraphId køres samtalen på én fast
+        // graf, som testbatteriet gør.
+        if (string.IsNullOrWhiteSpace(request.GraphId))
+        {
+            return await StartWithoutGraphAsync(request.Mode, cancellationToken);
+        }
+
+        var graphId = request.GraphId.Trim();
 
         // FR-TEST-1: LlmOnly har ingen DCR-kobling, kun grafens viden som
         // tekst. Den læses fra grafens definition, så intet udføres for at
@@ -45,7 +58,7 @@ public sealed class ChatService(
         {
             var knowledge = GraphKnowledgeBuilder.Build(
                 await dcrRepository.GetGraphDefinitionAsync(graphId, cancellationToken));
-            var llmOnlySession = new ChatSession { GraphId = graphId, Mode = request.Mode, GraphKnowledge = knowledge };
+            var llmOnlySession = new ChatSession { GraphId = graphId, Mode = request.Mode, GraphKnowledge = knowledge, IsGraphFixed = true };
             await sessionStore.SaveSessionAsync(llmOnlySession, cancellationToken);
             return ToResponse(llmOnlySession, LlmOnlyConversation.Greeting);
         }
@@ -57,7 +70,8 @@ public sealed class ChatService(
             GraphId = graphId,
             Mode = request.Mode,
             SimulationId = simulationId,
-            CurrentGraphState = state
+            CurrentGraphState = state,
+            IsGraphFixed = true
         };
 
         await sessionStore.SaveSessionAsync(session, cancellationToken);
@@ -83,19 +97,49 @@ public sealed class ChatService(
         ChatRequest request,
         CancellationToken cancellationToken = default)
     {
-        var message = RequireValue(request.Message, "Beskeden må ikke være tom.");
+        var userMessage = RequireValue(request.Message, "Beskeden må ikke være tom.");
         return await sessionStore.ExecuteAsync(sessionId, async session =>
         {
             // NFR-4: alle LLM-kald herunder får SessionId og Mode på loglinjen.
             using var scope = BeginSessionScope(session);
             trace.Attach(session);
 
+            var message = userMessage;
+
+            // Er grafen netop valgt ud fra denne besked, routes der ikke
+            // igen i samme tur.
+            var mayRoute = HasGraph(session);
+            if (!HasGraph(session))
+            {
+                var routing = await RouteToGraphAsync(session, message, cancellationToken);
+                if (routing.Response is not null)
+                {
+                    return routing.Response;
+                }
+
+                message = routing.Message;
+            }
+
             if (session.Mode == ExecutionMode.LlmOnly)
             {
-                return await llmOnly.ReplyAsync(session, message, cancellationToken);
+                // LlmOnly har ingen emne-match; dens fast afslag svarer til
+                // no_match og får derfor også lov at skifte graf.
+                var reply = await llmOnly.GenerateReplyAsync(session, message, cancellationToken);
+                if (mayRoute && LlmOnlyConversation.IsNoAnswer(reply) &&
+                    await TrySwitchGraphAsync(session, message, null, formIsOpen: false, cancellationToken) == GraphSwitch.Switched)
+                {
+                    reply = await llmOnly.GenerateReplyAsync(session, message, cancellationToken);
+                }
+
+                return llmOnly.Complete(session, message, reply);
             }
 
             session.History.Add(new ChatMessage { MessageId = request.MessageId, Sender = "User", Content = message });
+            if (session.PendingGraphSwitch is not null)
+            {
+                return await ResolveGraphSwitchAsync(session, message, request.MessageId, cancellationToken);
+            }
+
             if (session.PendingAnswersQueue.Count > 0)
             {
                 var answerResult = await llmService.ClassifyConfirmationAsync(
@@ -114,7 +158,7 @@ public sealed class ChatService(
                     session, session.PendingAnswersQueue[0], answer.Value, cancellationToken);
             }
 
-            return await CreateDraftAsync(session, message, request.MessageId, cancellationToken);
+            return await CreateDraftAsync(session, message, request.MessageId, cancellationToken, mayRoute);
         }, cancellationToken);
     }
 
@@ -165,6 +209,9 @@ public sealed class ChatService(
             using var scope = BeginSessionScope(session);
             trace.Attach(session);
             trace.RecordEvent(eventId, null);
+
+            // Retter borgeren et svar, vil de blive i formularen.
+            session.PendingGraphSwitch = null;
             session.History.Add(new ChatMessage { Sender = "User", Content = message });
 
             // FR-HITL-2: spørg DCR, ikke sessionens kopi, om svaret stadig kan rettes.
@@ -227,6 +274,16 @@ public sealed class ChatService(
             var checkpoint = session.Checkpoints.FirstOrDefault(c => c.MessageId == messageId)
                 ?? throw new ChatConflictException("Denne besked kan ikke længere bruges som tilbagegangspunkt.");
 
+            session.PendingGraphSwitch = null;
+
+            // Har samtalen skiftet emne siden, skiftes der tilbage til den
+            // graf, svaret hørte til, før svarene udføres igen.
+            if (!string.IsNullOrWhiteSpace(checkpoint.GraphId))
+            {
+                await graphActivation.ActivateAsync(session, checkpoint.GraphId, cancellationToken);
+                trace.Attach(session);
+            }
+
             await simulation.ReplayAsync(session, checkpoint.ExecutedEvents, cancellationToken);
             session.PendingAnswersQueue.Clear();
             session.ParkedAnswers.Clear();
@@ -248,6 +305,260 @@ public sealed class ChatService(
         }, cancellationToken);
     }
 
+    // ---- Generel chatbot: find grafen ud fra borgerens besked ----
+
+    private const string GeneralGreeting = "Hej! Hvad kan jeg hjælpe dig med?";
+
+    private static bool HasGraph(ChatSession session) => !string.IsNullOrWhiteSpace(session.GraphId);
+
+    // Sessionen oprettes uden graf og simulation; de oprettes først, når
+    // borgerens første besked er routet til en graf.
+    private async Task<ChatResponse> StartWithoutGraphAsync(ExecutionMode mode, CancellationToken cancellationToken)
+    {
+        var session = new ChatSession { Mode = mode };
+        await sessionStore.SaveSessionAsync(session, cancellationToken);
+        trace.Attach(session);
+        trace.RecordOutcome("started");
+
+        // Emnerne er kun en hjælp; kan kataloget ikke hentes nu, kan
+        // borgeren stadig skrive sit spørgsmål.
+        List<Suggestion> suggestions;
+        try
+        {
+            suggestions = ToGraphSuggestions(await graphCatalog.GetEntriesAsync(dcrRepository, cancellationToken));
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            logger.LogWarning(exception, "Kunne ikke hente grafkataloget ved start af session {SessionId}.", session.SessionId);
+            suggestions = [];
+        }
+
+        return ToResponse(session, GeneralGreeting, suggestions: suggestions);
+    }
+
+    // Response er sat, når beskeden ikke kunne routes til én graf; så er
+    // svaret til borgeren en liste over emner. Ellers har sessionen nu sin
+    // graf, og Message er den besked, der skal behandles videre.
+    private sealed record RoutingResult(string Message, ChatResponse? Response);
+
+    private async Task<RoutingResult> RouteToGraphAsync(
+        ChatSession session, string message, CancellationToken cancellationToken)
+    {
+        // Kan kataloget ikke hentes (fx DCR.Repo er nede), får borgeren et
+        // høfligt svar i stedet for en fejl. Sessionen har stadig ingen graf,
+        // så næste besked prøver igen.
+        IReadOnlyList<GraphCatalogEntry> catalog;
+        try
+        {
+            catalog = await graphCatalog.GetEntriesAsync(dcrRepository, cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            logger.LogWarning(exception, "Kunne ikke hente grafkataloget til routing i session {SessionId}.", session.SessionId);
+            const string unavailable = "Jeg kan desværre ikke finde mine emner lige nu. Prøv igen om lidt.";
+            trace.RecordRouting("catalog_unavailable", null, [], exception.GetType().Name);
+            trace.RecordOutcome("catalog_unavailable");
+            session.History.Add(new ChatMessage { Sender = "User", Content = message });
+            session.History.Add(new ChatMessage { Sender = "Bot", Content = unavailable });
+            return new RoutingResult(message, ToResponse(session, unavailable));
+        }
+
+        var decision = await graphRouter.RouteAsync(message, catalog, cancellationToken);
+        var outcome = decision.Kind switch
+        {
+            GraphRoutingKind.Routed => "graph_routed",
+            GraphRoutingKind.Ambiguous => "graph_ambiguous",
+            _ => "graph_not_found"
+        };
+        trace.RecordRouting(
+            outcome, decision.Graph?.GraphId, decision.Candidates.Select(g => g.GraphId), decision.Explanation);
+
+        if (decision.Graph is null)
+        {
+            // Hellere en liste over, hvad chatbotten kan, end et gæt.
+            // Ved flere mulige grafer huskes spørgsmålet, så borgeren ikke
+            // skal gentage det efter at have valgt emne.
+            var isAmbiguous = decision.Kind == GraphRoutingKind.Ambiguous;
+            session.UnroutedQuestion = isAmbiguous ? message : null;
+            var reply = isAmbiguous
+                ? "Dit spørgsmål kan handle om flere emner. Hvilket af dem mener du?"
+                : catalog.Count == 0
+                    ? "Det kan jeg desværre ikke hjælpe med lige nu."
+                    : "Det kan jeg desværre ikke hjælpe med. Jeg kan hjælpe dig med disse emner:";
+            session.History.Add(new ChatMessage { Sender = "User", Content = message });
+            session.History.Add(new ChatMessage { Sender = "Bot", Content = reply });
+            trace.RecordOutcome(outcome);
+            return new RoutingResult(
+                message,
+                ToResponse(session, reply, suggestions: ToGraphSuggestions(isAmbiguous ? decision.Candidates : catalog)));
+        }
+
+        // Har borgeren valgt emne efter et tvetydigt spørgsmål, er det
+        // spørgsmålet, der skal besvares, ikke emnets titel.
+        var question = session.UnroutedQuestion is not null && AnswerValues.IsSameText(decision.Graph.Title, message)
+            ? session.UnroutedQuestion
+            : message;
+        session.UnroutedQuestion = null;
+
+        // LlmOnly bruger samme routing og får kun den valgte grafs viden,
+        // så den har præcis samme viden som DCR-tilstandene.
+        await graphActivation.ActivateAsync(session, decision.Graph.GraphId, cancellationToken);
+        trace.Attach(session);
+        return new RoutingResult(question, null);
+    }
+
+    // Udfaldet af et forsøg på at skifte graf midt i samtalen.
+    private enum GraphSwitch
+    {
+        Stayed,
+        Switched,
+
+        // Borgeren er midt i en formular og bliver spurgt, om de vil stoppe
+        // den, før der skiftes (se PendingGraphSwitch).
+        Proposed
+    }
+
+    public const string StopFormQuestion = "Du er i gang med at udfylde en formular. Vil du stoppe med den?";
+
+    // Skift af emne midt i samtalen: beskeden passede ikke til den aktuelle
+    // graf (ingen emne-match, intet svar på spørgsmålet, eller et LlmOnly-
+    // afslag). Peger routing på en anden graf, skiftes der dertil, og
+    // beskeden behandles der. Den gamle graf lægges til side, så borgeren
+    // kan vende tilbage til den. Er en formular i gang (formIsOpen), skiftes
+    // der ikke med det samme: borgeren spørges først, om formularen skal
+    // stoppes, så et svar på formularen aldrig tages for et nyt emne.
+    private async Task<GraphSwitch> TrySwitchGraphAsync(
+        ChatSession session, string message, string? messageId, bool formIsOpen, CancellationToken cancellationToken)
+    {
+        // Kladder i køen hører til den aktuelle graf og skal afgøres først.
+        // En samtale startet på en bestemt graf (testbatteriet) bliver i den.
+        if (session.IsGraphFixed || session.PendingAnswersQueue.Count > 0)
+        {
+            return GraphSwitch.Stayed;
+        }
+
+        IReadOnlyList<GraphCatalogEntry> catalog;
+        try
+        {
+            catalog = await graphCatalog.GetEntriesAsync(dcrRepository, cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            logger.LogWarning(exception, "Kunne ikke hente grafkataloget i session {SessionId}; bliver i grafen.", session.SessionId);
+            return GraphSwitch.Stayed;
+        }
+
+        if (!catalog.Any(g => !string.Equals(g.GraphId, session.GraphId, StringComparison.OrdinalIgnoreCase)))
+        {
+            return GraphSwitch.Stayed;
+        }
+
+        var previousGraphId = session.GraphId;
+        var decision = await graphRouter.RouteAsync(message, catalog, cancellationToken);
+        var target = decision.Graph;
+        var switches = target is not null &&
+                       !string.Equals(target.GraphId, previousGraphId, StringComparison.OrdinalIgnoreCase);
+        var outcome = switches
+            ? formIsOpen ? "graph_switch_proposed" : "graph_switched"
+            : decision.Kind switch
+            {
+                GraphRoutingKind.Routed => "graph_unchanged",
+                GraphRoutingKind.Ambiguous => "graph_ambiguous",
+                _ => "graph_not_found"
+            };
+        trace.RecordRouting(
+            outcome, target?.GraphId, decision.Candidates.Select(g => g.GraphId), decision.Explanation, previousGraphId);
+        if (!switches)
+        {
+            return GraphSwitch.Stayed;
+        }
+
+        // Tilbagegangspunktet for beskeden blev lavet i den gamle graf;
+        // den nye graf laver sit eget, hvis beskeden bliver et svar der.
+        if (!string.IsNullOrWhiteSpace(messageId))
+        {
+            session.Checkpoints.RemoveAll(c => c.MessageId == messageId);
+        }
+
+        if (formIsOpen)
+        {
+            session.PendingGraphSwitch = new PendingGraphSwitch
+            {
+                GraphId = target!.GraphId,
+                Message = message,
+                MessageId = messageId,
+                Explanation = decision.Explanation
+            };
+            return GraphSwitch.Proposed;
+        }
+
+        await graphActivation.ActivateAsync(session, target!.GraphId, cancellationToken);
+        trace.Attach(session);
+        return GraphSwitch.Switched;
+    }
+
+    private ChatResponse ProposeStoppingForm(ChatSession session)
+    {
+        trace.RecordOutcome("graph_switch_proposed");
+        session.History.Add(new ChatMessage { Sender = "Bot", Content = StopFormQuestion });
+        return ToResponse(session, StopFormQuestion);
+    }
+
+    // Borgerens svar på StopFormQuestion. Ja: formularen stoppes, dens svar
+    // gemmes ikke, og spørgsmålet, der fik botten til at spørge, besvares i
+    // den nye graf. Nej: formularen fortsætter med sit åbne spørgsmål. Et
+    // svar, der hverken er ja eller nej, behandles som en almindelig besked.
+    private async Task<ChatResponse> ResolveGraphSwitchAsync(
+        ChatSession session, string message, string? messageId, CancellationToken cancellationToken)
+    {
+        var proposal = session.PendingGraphSwitch!;
+        session.PendingGraphSwitch = null;
+
+        var stop = AnswerValues.IsSameText("ja", message) ? true
+            : AnswerValues.IsSameText("nej", message) ? false
+            : (await llmService.ClassifyConfirmationAsync(
+                message,
+                new PendingAnswer { Question = StopFormQuestion, ProposedValue = "ja" },
+                llmOptions,
+                cancellationToken)).IsConfirmed;
+        if (stop is null)
+        {
+            return await CreateDraftAsync(session, message, messageId, cancellationToken);
+        }
+
+        var previousGraphId = session.GraphId;
+        trace.RecordRouting(
+            stop.Value ? "graph_switch_confirmed" : "graph_switch_declined",
+            proposal.GraphId,
+            [proposal.GraphId],
+            proposal.Explanation,
+            previousGraphId);
+
+        if (!stop.Value)
+        {
+            await simulation.EnsureFreshStateAsync(session, cancellationToken);
+            var openQuestion = FaqGraph.GetNextAnswerablePendingEvent(session.CurrentGraphState, session.RecommendedTopicIds);
+            var reply = openQuestion is null
+                ? "Okay, så fortsætter vi."
+                : $"Okay, så fortsætter vi: {openQuestion.Label}";
+            trace.RecordOutcome("graph_switch_declined");
+            session.History.Add(new ChatMessage { Sender = "Bot", Content = reply });
+            return ToResponse(session, reply);
+        }
+
+        // "Stoppe" betyder stoppe: formularens svar gemmes ikke, og vender
+        // borgeren tilbage til emnet, starter grafen forfra.
+        await graphActivation.ActivateAsync(session, proposal.GraphId, cancellationToken, keepCurrent: false);
+        trace.Attach(session);
+        var response = await CreateDraftAsync(
+            session, proposal.Message, proposal.MessageId, cancellationToken, mayRoute: false);
+        response.Message = $"Okay, formularen er stoppet.\n\n{response.Message}";
+        return response;
+    }
+
+    private static List<Suggestion> ToGraphSuggestions(IEnumerable<GraphCatalogEntry> graphs) =>
+        graphs.Select(g => new Suggestion { EventId = g.GraphId, Label = g.Title }).ToList();
+
     // ---- Ny besked: tolk den og lav en kladde ----
 
     // Tolkningen af en besked: hvilket event den gælder, med hvilken værdi,
@@ -255,8 +566,10 @@ public sealed class ChatService(
     private sealed record Interpretation(
         DcrEvent Event, string? Value, bool IsEventMatch, List<PendingAnswer> InferredDrafts);
 
+    // mayRoute: passer beskeden ikke til den aktuelle graf, må der skiftes
+    // til en anden (én gang pr. tur, så et skift ikke kan gentage sig selv).
     private async Task<ChatResponse> CreateDraftAsync(
-        ChatSession session, string message, string? messageId, CancellationToken cancellationToken)
+        ChatSession session, string message, string? messageId, CancellationToken cancellationToken, bool mayRoute = true)
     {
         await simulation.EnsureFreshStateAsync(session, cancellationToken);
 
@@ -266,6 +579,11 @@ public sealed class ChatService(
         var candidates = FaqGraph.GetTopicEvents(session.CurrentGraphState);
         if (pendingEvent is null && candidates.Count == 0)
         {
+            if (mayRoute && await TrySwitchGraphAsync(session, message, messageId, formIsOpen: false, cancellationToken) == GraphSwitch.Switched)
+            {
+                return await CreateDraftAsync(session, message, messageId, cancellationToken, mayRoute: false);
+            }
+
             trace.RecordOutcome("no_candidates");
             return ToResponse(session, "Der er ingen tilgængelige spørgsmål lige nu.");
         }
@@ -281,6 +599,13 @@ public sealed class ChatService(
             var topic = await MatchTopicAsync(message, candidates, cancellationToken);
             if (topic is null)
             {
+                // Handler beskeden om en anden graf (fx alkohol midt i SU),
+                // fortsætter samtalen dér med det samme.
+                if (mayRoute && await TrySwitchGraphAsync(session, message, messageId, formIsOpen: false, cancellationToken) == GraphSwitch.Switched)
+                {
+                    return await CreateDraftAsync(session, message, messageId, cancellationToken, mayRoute: false);
+                }
+
                 // Fx "hvad kan jeg få hjælp til?" eller noget, grafen ikke
                 // dækker: vis grafens emner i stedet for blot at afvise. Også
                 // i DcrGuided: et svar, DCR ikke har valgt, kunne føre
@@ -304,6 +629,14 @@ public sealed class ChatService(
         {
             if (inferredDrafts.Count == 0)
             {
+                // Midt i en formular kan borgeren spørge om noget helt
+                // andet. Så spørges de først, om formularen skal stoppes.
+                if (mayRoute && !isEventMatch &&
+                    await TrySwitchGraphAsync(session, message, messageId, formIsOpen: true, cancellationToken) == GraphSwitch.Proposed)
+                {
+                    return ProposeStoppingForm(session);
+                }
+
                 // Botten har stillet et spørgsmål; den bedste hjælp er at
                 // minde om det i stedet for blot at bede om en omformulering.
                 trace.RecordOutcome("no_value");
@@ -429,6 +762,7 @@ public sealed class ChatService(
         session.Checkpoints.Add(new ConversationCheckpoint
         {
             MessageId = messageId,
+            GraphId = session.GraphId,
             ExecutedEvents = session.ExecutedEvents
                 .Select(e => new ExecutedEvent { EventId = e.EventId, Value = e.Value })
                 .ToList()

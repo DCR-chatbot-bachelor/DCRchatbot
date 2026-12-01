@@ -11,8 +11,6 @@ namespace DcrChatbot.Core.Application.DcrEngine;
 /// </summary>
 public static class GraphKnowledgeBuilder
 {
-    private static readonly HashSet<string> YesValues = new(["ja", "yes"], StringComparer.OrdinalIgnoreCase);
-
     public static string Build(DcrGraphDefinition definition)
     {
         var events = definition.Events.ToDictionary(e => e.Id, StringComparer.OrdinalIgnoreCase);
@@ -115,13 +113,24 @@ public static class GraphKnowledgeBuilder
         }
     }
 
+    /// <summary>
+    /// Grafens FAQ-emner som tekst, i grafens rækkefølge. Bruges i
+    /// grafkataloget, som borgerens første besked routes imod.
+    /// </summary>
+    public static IReadOnlyList<string> GetTopicLabels(DcrGraphDefinition definition) =>
+        Topics(definition)
+            .Select(e => e.Label.Trim())
+            .Where(label => label.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
     // Et emne er et choice-spørgsmål med et ja-valg (FAQ-konventionen).
     private static IEnumerable<GraphEventDefinition> Topics(DcrGraphDefinition definition) =>
         definition.Events.Where(IsTopic).OrderBy(e => e.Sequence);
 
     private static bool IsTopic(GraphEventDefinition e) =>
         string.Equals(e.DataType, "choice", StringComparison.OrdinalIgnoreCase) &&
-        e.Options.Any(o => YesValues.Contains(o.Value));
+        e.Options.Any(o => FaqGraph.IsYesValue(o.Value));
 
     private static bool IsLabel(GraphEventDefinition e) =>
         string.Equals(e.DataType, "label", StringComparison.OrdinalIgnoreCase);
