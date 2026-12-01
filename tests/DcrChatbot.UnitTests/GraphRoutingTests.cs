@@ -123,6 +123,43 @@ public sealed class GraphRoutingTests
     }
 
     [Fact]
+    public async Task FirstMessage_WhenTheCatalogCannotBeFetched_RepliesPolitely_AndRetriesNextTime()
+    {
+        // Fejler fra start, så kataloget heller ikke kan være cachet.
+        dcrRepository
+            .Setup(r => r.GetGraphsAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("DCR.Repo er nede"));
+        var start = await service.StartAsync(new ChatRequest());
+
+        var response = await service.SendMessageAsync(start.SessionId, new ChatRequest { Message = "hvordan søger jeg SU?" });
+
+        Assert.Contains("Prøv igen om lidt", response.Message);
+        Assert.Equal(string.Empty, (await sessionStore.GetSessionAsync(start.SessionId))!.GraphId);
+        Assert.Equal("catalog_unavailable", trace.Outcome);
+        dcrRepository.Verify(
+            r => r.CreateSimulationAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Catalog_ListsTopicsWhoseYesValueIsAnotherYesWord()
+    {
+        dcrRepository
+            .Setup(r => r.GetGraphDefinitionAsync(SuGraphId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DcrGraphDefinition
+            {
+                Events =
+                [
+                    new() { Id = "jo", Label = "Kan jeg få SU?", DataType = "choice", Options = [new() { Label = "Jo", Value = "jo" }] },
+                    new() { Id = "felt", Label = "Uddannelse", DataType = "choice", Options = [new() { Label = "Gymnasium", Value = "gym" }] }
+                ]
+            });
+
+        var catalog = await new GraphCatalog().GetEntriesAsync(dcrRepository.Object);
+
+        Assert.Equal(["Kan jeg få SU?"], catalog.Single(g => g.GraphId == SuGraphId).Topics);
+    }
+
+    [Fact]
     public async Task Router_TreatsAGraphIdOutsideTheCatalog_AsNoGraph()
     {
         SetupGraphMatch("opfundet-graf", ["også-opfundet"]);

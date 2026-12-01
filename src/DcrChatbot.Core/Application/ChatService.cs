@@ -344,7 +344,25 @@ public sealed class ChatService(
     private async Task<RoutingResult> RouteToGraphAsync(
         ChatSession session, string message, CancellationToken cancellationToken)
     {
-        var catalog = await graphCatalog.GetEntriesAsync(dcrRepository, cancellationToken);
+        // Kan kataloget ikke hentes (fx DCR.Repo er nede), får borgeren et
+        // høfligt svar i stedet for en fejl. Sessionen har stadig ingen graf,
+        // så næste besked prøver igen.
+        IReadOnlyList<GraphCatalogEntry> catalog;
+        try
+        {
+            catalog = await graphCatalog.GetEntriesAsync(dcrRepository, cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            logger.LogWarning(exception, "Kunne ikke hente grafkataloget til routing i session {SessionId}.", session.SessionId);
+            const string unavailable = "Jeg kan desværre ikke finde mine emner lige nu. Prøv igen om lidt.";
+            trace.RecordRouting("catalog_unavailable", null, [], exception.GetType().Name);
+            trace.RecordOutcome("catalog_unavailable");
+            session.History.Add(new ChatMessage { Sender = "User", Content = message });
+            session.History.Add(new ChatMessage { Sender = "Bot", Content = unavailable });
+            return new RoutingResult(message, ToResponse(session, unavailable));
+        }
+
         var decision = await graphRouter.RouteAsync(message, catalog, cancellationToken);
         var outcome = decision.Kind switch
         {

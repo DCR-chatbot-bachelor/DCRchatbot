@@ -11,8 +11,6 @@ namespace DcrChatbot.Core.Application.DcrEngine;
 /// </summary>
 public static class GraphKnowledgeBuilder
 {
-    private static readonly HashSet<string> YesValues = new(["ja", "yes"], StringComparer.OrdinalIgnoreCase);
-
     public static string Build(DcrGraphDefinition definition)
     {
         var events = definition.Events.ToDictionary(e => e.Id, StringComparer.OrdinalIgnoreCase);
@@ -132,7 +130,7 @@ public static class GraphKnowledgeBuilder
 
     private static bool IsTopic(GraphEventDefinition e) =>
         string.Equals(e.DataType, "choice", StringComparison.OrdinalIgnoreCase) &&
-        e.Options.Any(o => YesValues.Contains(o.Value));
+        e.Options.Any(o => FaqGraph.IsYesValue(o.Value));
 
     private static bool IsLabel(GraphEventDefinition e) =>
         string.Equals(e.DataType, "label", StringComparison.OrdinalIgnoreCase);

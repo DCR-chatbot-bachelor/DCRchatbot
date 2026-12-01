@@ -37,6 +37,13 @@ public static class FaqGraph
         string.Equals(dcrEvent.DataType, "choice", StringComparison.OrdinalIgnoreCase) &&
         EventValidator.GetChoiceValues(dcrEvent).Any(ChoiceYesWords.Contains);
 
+    /// <summary>
+    /// Om en svarværdi er et "ja", der gør et choice-spørgsmål til et emne.
+    /// Fælles regel for simulationen og for grafens definition (grafkataloget
+    /// og LlmOnlys viden), så et emne aldrig kun findes det ene sted.
+    /// </summary>
+    public static bool IsYesValue(string value) => ChoiceYesWords.Contains(value.Trim());
+
     public static string? GetYesValue(DcrEvent dcrEvent)
     {
         var values = EventValidator.GetChoiceValues(dcrEvent);
