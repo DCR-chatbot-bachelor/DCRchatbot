@@ -2,6 +2,7 @@ using System.Diagnostics;
 using DcrChatbot.Core.Application;
 using DcrChatbot.Core.Application.Dtos;
 using DcrChatbot.Core.Application.Llm;
+using DcrChatbot.Core.Application.Routing;
 using DcrChatbot.Core.Application.Tracing;
 using DcrChatbot.Core.Domain.Entities;
 using DcrChatbot.Core.Domain.Enums;
@@ -28,6 +29,11 @@ public sealed class BatteryRunner(
     // Flere kladder i køen (fx navn og adresse i én besked) besvares én ad
     // gangen, men aldrig uendeligt.
     private const int MaxDraftsPerTurn = 5;
+
+    // Batteriet starter hver samtale med grafens id, så samtalen er låst til
+    // den graf (ChatSession.IsGraphFixed) og aldrig routes til en anden.
+    // Kataloget bruges derfor ikke, men ChatService skal have det.
+    private readonly GraphCatalog graphCatalog = new();
 
     // Svar, hvor botten ikke giver et svar: hjælpesvaret, "intet svar" og
     // svaret på en afvist kladde i DCR-tilstandene, og den sætning, LlmOnly
@@ -182,7 +188,7 @@ public sealed class BatteryRunner(
         var trace = new TurnTrace();
         var llm = new LoggingLlmService(llmProvider, trace, NullLogger<LoggingLlmService>.Instance);
         var chat = new ChatService(
-            dcrRepository, llm, sessionStore, Options.Create(llmOptions), trace, NullLogger<ChatService>.Instance);
+            dcrRepository, llm, sessionStore, Options.Create(llmOptions), trace, graphCatalog, NullLogger<ChatService>.Instance);
         try
         {
             var stopwatch = Stopwatch.StartNew();
