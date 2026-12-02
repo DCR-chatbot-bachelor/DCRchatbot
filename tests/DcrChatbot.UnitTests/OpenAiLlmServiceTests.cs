@@ -73,7 +73,7 @@ public sealed class OpenAiLlmServiceTests
         Assert.Equal("Denmark", result.InferredReplies["Country"]);
         using var body = JsonDocument.Parse(handler.LastBody!);
         var userPrompt = body.RootElement.GetProperty("messages")[1].GetProperty("content").GetString();
-        Assert.Contains("Other open events", userPrompt);
+        Assert.Contains("Other events", userPrompt);
         Assert.Contains("\"id\":\"Country\"", userPrompt);
         // Teksten til hvert valg sendes med, så "danmark" kan kobles til "Denmark".
         Assert.Contains("\"choices\":[{\"label\":\"Denmark\",\"value\":\"Denmark\"}", userPrompt);

@@ -52,10 +52,20 @@ public static class FaqGraph
 
     // Det spørgsmål, botten stiller nu. Anbefalede emner er pending, men de
     // er forslag til borgeren, ikke spørgsmål, botten venter svar på.
+    // Et formularsvar, grafen gør pending igen (fx adressen efter et nyt
+    // navn), skal besvares igen, før formularen kan fortsætte; det er et
+    // spørgsmål, selvom det er udført før (se IsAnsweredBefore).
     public static DcrEvent? GetNextAnswerablePendingEvent(
         GraphState? state, IReadOnlyCollection<string> recommendedTopicIds) =>
-        state?.GetPendingEvents().FirstOrDefault(e =>
-            IsCitizenQuestion(e) && !recommendedTopicIds.Contains(e.Id, StringComparer.OrdinalIgnoreCase));
+        state?.Events
+            .Where(e => e.IsEnabled && (e.IsPending || e.IsProductive) && IsCitizenQuestion(e) &&
+                        (e.IsExecuted != true || !IsTopic(e)) &&
+                        !recommendedTopicIds.Contains(e.Id, StringComparer.OrdinalIgnoreCase))
+            .OrderBy(e => e.Sequence)
+            .FirstOrDefault();
+
+    // Spørgsmålet er besvaret før, men grafen beder om svaret igen.
+    public static bool IsAnsweredBefore(DcrEvent question) => question.IsExecuted == true;
 
     // Alle spørgsmål, grafen venter på svar på, også dem der først bliver
     // enabled, når et tidligere felt er udfyldt (condition-relationer).
@@ -63,6 +73,16 @@ public static class FaqGraph
         state?.Events
             .Where(e => e.Included && e.IsPending && e.IsExecuted != true && IsCitizenQuestion(e) &&
                         !recommendedTopicIds.Contains(e.Id, StringComparer.OrdinalIgnoreCase))
+            .OrderBy(e => e.Sequence)
+            .ToList() ?? [];
+
+    // Formularsvar, borgeren kan rette med tekst ("nej vent, min adresse er
+    // …"): besvarede spørgsmål, som grafen stadig tillader at svare på igen.
+    // Samme krav som til blyanten (AnswerRevision.GetEditRefusal). Emner er
+    // ikke svar og kan ikke rettes.
+    public static List<DcrEvent> GetCorrectableAnswers(GraphState? state) =>
+        state?.Events
+            .Where(e => e.Included && e.IsEnabled && e.IsExecuted == true && IsCitizenQuestion(e) && !IsTopic(e))
             .OrderBy(e => e.Sequence)
             .ToList() ?? [];
 

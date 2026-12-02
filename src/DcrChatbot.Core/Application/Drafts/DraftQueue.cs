@@ -95,7 +95,7 @@ public static class DraftQueue
             return dcrEvent is null ||
                 !dcrEvent.Included ||
                 (draft.PreviousValue is null &&
-                 dcrEvent.IsExecuted == true &&
+                 IsSettled(dcrEvent) &&
                  !string.Equals(dcrEvent.DataType, "choice", StringComparison.OrdinalIgnoreCase)) ||
                 !AnswerValues.IsValidValue(dcrEvent, draft.ProposedValue);
         }).ToList();
@@ -106,6 +106,10 @@ public static class DraftQueue
         UnparkReadyDrafts(session);
         return dropped;
     }
+
+    // Feltet er besvaret, og grafen beder ikke om svaret igen. Et felt, der
+    // er pending igen (fx adressen efter et nyt navn), skal besvares på ny.
+    private static bool IsSettled(DcrEvent dcrEvent) => dcrEvent.IsExecuted == true && !dcrEvent.IsPending;
 
     // Afledte svar til felter, der ikke er enabled endnu, flyttes fra køen
     // til parkering; de kan ikke udføres nu, men skal ikke glemmes.
@@ -132,7 +136,7 @@ public static class DraftQueue
         session.ParkedAnswers.RemoveAll(draft =>
         {
             var dcrEvent = state?.GetEvent(draft.EventId);
-            return dcrEvent is null || !dcrEvent.Included || dcrEvent.IsExecuted == true ||
+            return dcrEvent is null || !dcrEvent.Included || IsSettled(dcrEvent) ||
                    !AnswerValues.IsValidValue(dcrEvent, draft.ProposedValue);
         });
 

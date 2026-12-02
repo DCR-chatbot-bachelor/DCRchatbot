@@ -230,23 +230,38 @@ static string FindRepoRoot()
     return Directory.GetCurrentDirectory();
 }
 
+// Commit'en, kørslen hører til. Er koden eller scenarierne ændret uden at
+// være committet, står det med, så resultatet ikke tilskrives en commit,
+// der ikke indeholder den kode, der faktisk kørte.
 static string GitCommit(string repoRoot)
+{
+    var commit = RunGit(repoRoot, "rev-parse --short HEAD");
+    if (string.IsNullOrWhiteSpace(commit))
+    {
+        return "ukendt";
+    }
+
+    var changes = RunGit(repoRoot, "status --porcelain -- src battery/*.cs battery/*.csproj battery/scenarios");
+    return string.IsNullOrWhiteSpace(changes) ? commit : $"{commit} + lokale ændringer";
+}
+
+static string? RunGit(string repoRoot, string arguments)
 {
     try
     {
-        using var git = Process.Start(new ProcessStartInfo("git", "rev-parse --short HEAD")
+        using var git = Process.Start(new ProcessStartInfo("git", arguments)
         {
             WorkingDirectory = repoRoot,
             RedirectStandardOutput = true,
             UseShellExecute = false
         });
-        var commit = git?.StandardOutput.ReadToEnd().Trim();
+        var output = git?.StandardOutput.ReadToEnd().Trim();
         git?.WaitForExit();
-        return string.IsNullOrWhiteSpace(commit) ? "ukendt" : commit;
+        return output;
     }
     catch (Exception)
     {
-        return "ukendt";
+        return null;
     }
 }
 

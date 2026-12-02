@@ -44,6 +44,7 @@ public sealed class BatteryRunner(
         "Det kan jeg desværre ikke hjælpe med",
         "Jeg har desværre ikke et svar på det spørgsmål",
         "Prøv at omformulere dit spørgsmål",
+        "så har jeg misforstået dig",
         ModePrompts.LlmOnlyNoAnswer.TrimEnd('.')
     ];
 

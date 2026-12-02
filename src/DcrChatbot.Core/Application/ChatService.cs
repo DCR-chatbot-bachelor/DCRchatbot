@@ -686,7 +686,9 @@ public sealed class ChatService(
         var first = session.PendingAnswersQueue[0];
         return ToResponse(
             session,
-            $"Jeg har forstået '{first.Question}' som '{first.ProposedValue}'. Er det korrekt?");
+            first.PreviousValue is not null
+                ? $"Vil du ændre dit svar på '{first.Question}' fra '{first.PreviousValue}' til '{first.ProposedValue}'?"
+                : $"Jeg har forstået '{first.Question}' som '{first.ProposedValue}'. Er det korrekt?");
     }
 
     // Beskeden er et svar på det spørgsmål, botten har stillet, og måske på
@@ -713,10 +715,17 @@ public sealed class ChatService(
         var otherOpenEvents = FaqGraph.GetOpenQuestions(session.CurrentGraphState, session.RecommendedTopicIds)
             .Where(e => !string.Equals(e.Id, pendingEvent.Id, StringComparison.OrdinalIgnoreCase))
             .ToList();
+
+        // FR-HITL-2: tidligere svar sendes med (med det nuværende svar), så
+        // en rettelse skrevet i beskeden ("nej vent, min adresse er …") kan
+        // blive en rettelses-kladde i stedet for at blive overset.
+        var correctableAnswers = FaqGraph.GetCorrectableAnswers(session.CurrentGraphState)
+            .Where(e => !string.Equals(e.Id, pendingEvent.Id, StringComparison.OrdinalIgnoreCase))
+            .ToList();
         var (extracted, _) = await llmService.ExtractValueAsync(
             message,
             pendingEvent,
-            otherOpenEvents,
+            otherOpenEvents.Concat(correctableAnswers).ToList(),
             llmOptions,
             cancellationToken);
         var value = extracted.ExtractedValue;
@@ -732,8 +741,12 @@ public sealed class ChatService(
             value = alone.ExtractedValue;
         }
 
-        var inferredDrafts = DraftQueue.BuildInferredDrafts(
-            session, extracted.InferredReplies, otherOpenEvents, pendingEvent.Id, messageId, trace);
+        // En rettelse af et tidligere svar kommer først: de næste svar kan
+        // afhænge af det.
+        var inferredDrafts = AnswerRevision.BuildRevisionDrafts(
+            session, extracted.InferredReplies, correctableAnswers, messageId, trace);
+        inferredDrafts.AddRange(DraftQueue.BuildInferredDrafts(
+            session, extracted.InferredReplies, otherOpenEvents, pendingEvent.Id, messageId, trace));
 
         // Er beskeden hverken et svar eller et afledt svar, kan den
         // handle om et af grafens emner, fx "jeg vil ikke ansøge
@@ -839,16 +852,42 @@ public sealed class ChatService(
 
         // Et afvist svar i et formularforløb: stil det spørgsmål igen,
         // botten stadig mangler svar på, frem for at bede om en ny formulering.
+        // Det gælder også et emne, botten troede, borgeren skiftede til.
         var openQuestion = FaqGraph.GetNextAnswerablePendingEvent(session.CurrentGraphState, session.RecommendedTopicIds);
-        var rejected = session.PendingAnswersQueue.Count > 0
-            ? "Okay, det svar springer jeg over."
-            : draft.PreviousValue is not null
-                ? $"Okay, dit svar på '{draft.Question}' er stadig '{draft.PreviousValue}'."
-                : !draft.IsEventMatch && openQuestion is not null
-                    ? $"Okay, så spørger jeg igen: {openQuestion.Label}"
-                    : "Okay. Prøv at omformulere dit spørgsmål.";
+        List<Suggestion>? suggestions = null;
+        string rejected;
+        if (session.PendingAnswersQueue.Count > 0)
+        {
+            rejected = "Okay, det svar springer jeg over.";
+        }
+        else if (draft.PreviousValue is not null)
+        {
+            // Er formularen i gang, fortsætter den med sit spørgsmål.
+            rejected = $"Okay, dit svar på '{draft.Question}' er stadig '{draft.PreviousValue}'." +
+                       (openQuestion is null ? string.Empty : $"\n\n{openQuestion.Label}");
+        }
+        else if (openQuestion is not null)
+        {
+            rejected = $"Okay, så spørger jeg igen: {openQuestion.Label}";
+        }
+        else if (draft.IsEventMatch)
+        {
+            // Botten gættede forkert på emnet. Grafens øvrige emner hjælper
+            // borgeren videre; en ny formulering ville måske give samme gæt.
+            suggestions = GetHelpSuggestions(session.CurrentGraphState)
+                .Where(s => !string.Equals(s.EventId, draft.EventId, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            rejected = suggestions.Count > 0
+                ? "Okay, så har jeg misforstået dig. Jeg kan hjælpe dig med disse emner:"
+                : "Okay. Prøv at omformulere dit spørgsmål.";
+        }
+        else
+        {
+            rejected = "Okay. Prøv at omformulere dit spørgsmål.";
+        }
+
         session.History.Add(new ChatMessage { Sender = "Bot", Content = rejected });
-        return ToResponse(session, rejected);
+        return ToResponse(session, rejected, suggestions: suggestions);
     }
 
     private async Task<ChatResponse> HandleConfirmedDraftAsync(
@@ -891,7 +930,14 @@ public sealed class ChatService(
 
         if (nextPendingEvent is not null)
         {
-            replyParts.Add(nextPendingEvent.Label);
+            // Beder grafen om et tidligere svar igen (fx adressen efter en
+            // rettelse af navnet), foreslås det tidligere svar til bekræftelse.
+            var reconfirmation = FaqGraph.IsAnsweredBefore(nextPendingEvent)
+                ? AnswerRevision.QueueReconfirmation(session, nextPendingEvent)
+                : null;
+            replyParts.Add(reconfirmation is null
+                ? nextPendingEvent.Label
+                : AnswerRevision.DescribeReconfirmation(reconfirmation));
         }
 
         if (draft.IsEventMatch && !hasQueuedDrafts && replyParts.Count == 0)

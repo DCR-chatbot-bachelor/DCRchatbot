@@ -1,4 +1,5 @@
 using DcrChatbot.Core.Application.DcrEngine;
+using DcrChatbot.Core.Application.Tracing;
 using DcrChatbot.Core.Domain.Entities;
 
 namespace DcrChatbot.Core.Application.Drafts;
@@ -34,6 +35,73 @@ public static class AnswerRevision
             : $"Svaret på '{dcrEvent.Label}' kan ikke rettes lige nu, fordi forløbet ikke længere " +
               "tillader det. Det sker typisk, når et senere trin bygger videre på svaret.";
     }
+
+    // En rettelse skrevet i en besked ("nej vent, min adresse er …"): LLM'en
+    // har fundet en ny værdi til et svar, borgeren allerede har givet. Den
+    // bliver en rettelses-kladde som med blyanten (FR-HITL-2), men kun når
+    // værdien er gyldig og faktisk anderledes end det nuværende svar.
+    public static List<PendingAnswer> BuildRevisionDrafts(
+        ChatSession session,
+        IReadOnlyDictionary<string, string> inferredReplies,
+        IReadOnlyList<DcrEvent> correctableAnswers,
+        string? sourceMessageId,
+        TurnTrace trace)
+    {
+        var replies = new Dictionary<string, string>(inferredReplies, StringComparer.OrdinalIgnoreCase);
+        var drafts = new List<PendingAnswer>();
+        foreach (var dcrEvent in correctableAnswers)
+        {
+            if (!replies.TryGetValue(dcrEvent.Id, out var rawValue) ||
+                string.IsNullOrWhiteSpace(rawValue) ||
+                GetEditRefusal(dcrEvent) is not null ||
+                session.PendingAnswersQueue.Any(d =>
+                    string.Equals(d.EventId, dcrEvent.Id, StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+
+            var value = AnswerValues.ToCanonicalValue(dcrEvent, rawValue);
+            var previousValue = AnswerValues.GetAnswerValue(dcrEvent);
+            var validation = EventValidator.Validate(dcrEvent, value);
+            trace.RecordValidation(dcrEvent.Id, value, validation, isInferred: true);
+            if (!validation.IsValid || string.Equals(value, previousValue, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            drafts.Add(new PendingAnswer
+            {
+                EventId = dcrEvent.Id,
+                Question = dcrEvent.Label,
+                ProposedValue = value,
+                PreviousValue = previousValue,
+                SourceMessageId = sourceMessageId,
+                IsAutoInferred = true
+            });
+        }
+
+        return drafts;
+    }
+
+    // Grafen beder om et tidligere svar igen (fx adressen efter et nyt navn).
+    // Det tidligere svar foreslås som kladde, så borgeren kan bekræfte det
+    // med ét klik eller afvise det og skrive et nyt (FR-HITL-1). Null, hvis
+    // der ikke er et tidligere svar at foreslå.
+    public static PendingAnswer? QueueReconfirmation(ChatSession session, DcrEvent question)
+    {
+        var previousValue = AnswerValues.GetAnswerValue(question);
+        if (previousValue.Length == 0)
+        {
+            return null;
+        }
+
+        var draft = new PendingAnswer { EventId = question.Id, Question = question.Label, ProposedValue = previousValue };
+        session.PendingAnswersQueue.Add(draft);
+        return draft;
+    }
+
+    public static string DescribeReconfirmation(PendingAnswer draft) =>
+        $"Er dit svar på '{draft.Question}' stadig '{draft.ProposedValue}'?";
 
     // Rettelsen bekræftes som enhver anden kladde (FR-HITL-1) og kommer
     // først i køen, foran eventuelle afledte svar.

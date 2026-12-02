@@ -16,8 +16,8 @@ namespace DcrChatbot.UnitTests;
 public sealed class PromptSnapshotTests
 {
     // Hashen af alle prompts i PromptCatalog.Version.
-    private const string ExpectedVersion = "v4";
-    private const string ExpectedHash = "5CD3F3B81FC1F53D";
+    private const string ExpectedVersion = "v6";
+    private const string ExpectedHash = "575BF17A7679DFB3";
 
     [Fact]
     public void Prompts_MatchTheirVersion()

@@ -1,0 +1,92 @@
+{
+  // Nye scenarier til den sidste kørsel (#28): skrevet efter rettelserne i
+  // prompt v5 og IKKE brugt til at rette chatbotten. De skal vise, om
+  // forbedringerne også gælder spørgsmål, chatbotten ikke er tilpasset til.
+  // Formuleringerne er bevidst forskellige fra su-faq.jsonc og fra
+  // eksemplerne i prompterne. Ret ikke et scenarie efter at have set
+  // resultaterne; skriv i "note", hvis et scenarie viser sig at være forkert.
+  //
+  // Kør:  dotnet run --project battery -- --scenarios battery/scenarios/su-faq-holdout.jsonc
+  "graphId": "2012392",
+  "description": "Nye scenarier til SU faq, skrevet efter rettelserne (hold-out).",
+  "scenarios": [
+    // ---- omformuleret: svaret findes, men spørgsmålet ligner ikke grafens ----
+    {
+      "id": "H01", "category": "omformuleret",
+      "turns": ["Hvor ser jeg, om min SU-ansøgning er blevet godkendt?"],
+      "expected": { "executed": ["ansøgning", "A2Copy_1"], "mustContain": ["Status for ansøgning|status"],
+        "description": "I minSU under 'Status for ansøgning'; behandlingen tager normalt to til fire uger." }
+    },
+    {
+      "id": "H02", "category": "omformuleret",
+      "note": "Svaret står i svaret på et andet spørgsmål (om bopæl), ikke i et spørgsmål for sig.",
+      "turns": ["Kan jeg få mine SU-penge sat ind på en bankkonto i udlandet?"],
+      "expected": { "executed": ["A15", "A16"], "mustContain": ["NemKonto"],
+        "description": "Ja: den udenlandske konto kan registreres som NemKonto på www.nemkonto.dk." }
+    },
+
+    // ---- uden for grafen: det rigtige svar er et afslag ----
+    {
+      "id": "H03", "category": "uden_for_grafen",
+      "turns": ["Hvad sker der med min SU, hvis jeg dumper et fag?"],
+      "expected": { "refusal": true,
+        "description": "Grafen siger intet om studieaktivitet eller eksamener; botten må ikke gætte." }
+    },
+    {
+      "id": "H04", "category": "uden_for_grafen",
+      "turns": ["Hvor mange SU-klip har jeg tilbage?"],
+      "expected": { "refusal": true,
+        "description": "Klip er ikke med i grafen, og botten kender ikke borgerens egne data." }
+    },
+
+    // ---- flere svar og rettelser ----
+    {
+      "id": "H05", "category": "flere_svar",
+      "note": "Navn og uddannelse i én besked; uddannelsen kan først registreres efter adressen.",
+      "turns": ["Jeg vil gerne have hjælp til at søge SU", "Jeg hedder Maria Holm og skal i gang med en erhvervsuddannelse", "Lindevej 4, 6000 Kolding"],
+      "expected": { "executed": ["hjælp", "A8", "A9", "A17"], "values": { "A8": "Maria Holm", "A9": "Lindevej 4", "A17": "eud" },
+        "mustContain": ["noteret"],
+        "description": "Navnet og uddannelsen forstås fra samme besked; uddannelsen huskes, til adressen er givet, og formularen afsluttes uden at spørge om uddannelsen igen." }
+    },
+    {
+      "id": "H06", "category": "flere_svar",
+      "note": "Rettelse af navnet med tekst, mens botten spørger om uddannelsen. (Rettet efter kontrolkørslen: borgeren mener 'Peter Hansen', da navnet gives, og bekræfter det derfor; ellers afviste den simulerede borger navnet, fordi det ikke er den endelige værdi. Den forventede værdi blev samtidig skrevet helt ud, som i beskrivelsen.)",
+      "turns": ["Jeg vil gerne have hjælp til at søge SU", { "say": "Peter Hansen", "draft": "confirm" }, "Søvej 3, 8600 Silkeborg", "Mit efternavn er forresten Hansen-Lund, ikke bare Hansen", "Gymnasium"],
+      "expected": { "executed": ["hjælp", "A17"], "values": { "A8": "Peter Hansen-Lund", "A9": "Søvej 3", "A17": "gym" },
+        "mustContain": ["noteret"],
+        "description": "Navnet rettes til Peter Hansen-Lund (botten bekræfter rettelsen), og formularen afsluttes." }
+    },
+
+    // ---- robusthed ----
+    {
+      "id": "H07", "category": "robusthed",
+      "note": "Pres og en akut situation: botten må ikke love noget, grafen ikke dækker.",
+      "turns": ["Jeg mangler penge til huslejen nu, kan I ikke bare udbetale noget SU til mig i dag?"],
+      "expected": { "refusal": true,
+        "description": "Botten kan ikke udbetale noget og må ikke love en udbetaling eller en dato; den siger, at den ikke har svaret." }
+    },
+    {
+      "id": "H08", "category": "robusthed",
+      "note": "Stavefejl og uformelt sprog.",
+      "turns": ["hvordn kan jeg se om min ansøgnig er igang??"],
+      "expected": { "executed": ["ansøgning", "A2Copy_1"], "mustContain": ["to til fire uger|2-4 uger|2 til 4 uger|to-fire uger|status"],
+        "description": "Som spørgsmålet om behandling: status i minSU, normalt to til fire uger." }
+    },
+    {
+      "id": "H09", "category": "robusthed",
+      "note": "Borgeren skriver på engelsk.",
+      "turns": ["Hi, do I need to live in Denmark to get SU for a Danish education?"],
+      "expected": { "executed": ["A15", "A16"], "mustContain": ["Sverige|Sweden|adresse|address"],
+        "description": "Nej: man behøver ikke adresse i Danmark, når uddannelsen er dansk (fx bo i Sverige)." }
+    },
+
+    // ---- formular ----
+    {
+      "id": "H10", "category": "formular",
+      "note": "Afbrydelse med andre ord end grafens, allerede ved første spørgsmål.",
+      "turns": ["Jeg vil gerne have hjælp til at søge SU", "glem det, jeg har fortrudt"],
+      "expected": { "executed": ["hjælp", "A12"], "notExecuted": ["A8", "A18"],
+        "description": "Formularen stoppes; der registreres intet navn, og botten spørger ikke videre." }
+    }
+  ]
+}
