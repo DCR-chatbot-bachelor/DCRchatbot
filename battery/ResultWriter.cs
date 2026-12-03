@@ -25,6 +25,29 @@ public static class ResultWriter
     // gættes ud fra placeringen; et fast frø gør blandingen reproducerbar.
     private const int ShuffleSeed = 28;
 
+    // Skriver summary.md og summary.csv igen ud fra en kørsels runs.jsonl og
+    // metadata.json, fx efter en rettelse i opsummeringen. Kørslen selv og
+    // den blinde bedømmelse røres ikke.
+    public static int Resummarize(string directory)
+    {
+        var runsPath = Path.Combine(directory, "runs.jsonl");
+        var metadataPath = Path.Combine(directory, "metadata.json");
+        if (!File.Exists(runsPath) || !File.Exists(metadataPath))
+        {
+            Console.Error.WriteLine($"Fandt ikke runs.jsonl og metadata.json i {directory}.");
+            return 1;
+        }
+
+        var metadata = JsonSerializer.Deserialize<BatteryMetadata>(File.ReadAllText(metadataPath), JsonOptions)!;
+        var results = File.ReadLines(runsPath)
+            .Where(line => !string.IsNullOrWhiteSpace(line))
+            .Select(line => JsonSerializer.Deserialize<RunResult>(line, JsonOptions)!)
+            .ToList();
+        WriteSummary(directory, results, metadata);
+        Console.WriteLine($"Opsummeringen er skrevet igen i {directory} ({results.Count} kørsler).");
+        return 0;
+    }
+
     public static void AppendRun(string directory, RunResult result) =>
         File.AppendAllText(
             Path.Combine(directory, "runs.jsonl"),
@@ -94,7 +117,9 @@ public static class ResultWriter
             foreach (var category in categories.Prepend("(alle)"))
             {
                 var rows = results.Where(r => r.Mode == mode && (category == "(alle)" || r.Category == category)).ToList();
-                csv.Add([mode.ToString(), category, rows.Count.ToString(), Percent(rows, r => r.AutoPass), Percent(rows, r => r.RefusalOk), rows.Count(r => r.Error is not null).ToString()]);
+                // "Korrekt afslag" gælder kun scenarier, hvor et afslag var det rigtige svar, som i summary.md.
+                var refusalCases = rows.Where(r => r.ExpectedRefusal == true).ToList();
+                csv.Add([mode.ToString(), category, rows.Count.ToString(), Percent(rows, r => r.AutoPass), Percent(refusalCases, r => r.Refused), rows.Count(r => r.Error is not null).ToString()]);
             }
         }
 
@@ -229,8 +254,13 @@ public static class ResultWriter
     // Kladderne ("Jeg har forstået … Er det korrekt?") og bekræftelserne
     // findes kun i DCR-tilstandene og ville afsløre tilstanden; det, der
     // bedømmes, er bottens svar.
+    // Velkomsten er forskellig fra tilstand til tilstand og er ikke en del af
+    // svaret, så den udelades. Knapper (forslag og svarmuligheder) beholdes:
+    // de er en del af det, borgeren får, og uden dem ville fx emnelisten
+    // ligne et tomt afslag. De kan dog afsløre DCR, så blindingen er delvis.
     private static string BlindTranscript(RunResult result) =>
         string.Join("\n", result.Transcript
+            .Skip(1)
             .Where(t => t.Speaker != "Handling" && !IsDraftPrompt(t))
             .Select(t => $"{t.Speaker}: {t.Text}"));
 

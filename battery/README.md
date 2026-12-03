@@ -47,6 +47,14 @@ En fuld kørsel er 342 samtaler og tager omkring 30–45 minutter. Resultaterne 
 
    Det giver `scored-summary.md` med andelen af hver vurdering pr. tilstand og kategori. Med `scoring-2.csv` får I også enighed og Cohens kappa.
 
+**Blindingen er delvis.** Tilstanden står ikke i skemaet, rækkerne er blandet, og velkomsten og kladdelinjerne ("Jeg har forstået … Er det korrekt?") er fjernet. Knapperne (`[forslag: …]`, `[svarknapper: …]`) er beholdt, fordi de er en del af det, borgeren får. Uden dem ville fx DCR's emneliste ligne et tomt afslag. Knapperne, og at DcrStrict svarer ordret fra grafen, kan dog afsløre forskellen på DCR og LlmOnly. Skriv det i metodeafsnittet.
+
+`summary.md` og `summary.csv` kan skrives igen ud fra en kørsels `runs.jsonl`, uden at køre eller bedømme igen:
+
+```powershell
+dotnet run --project battery -- summary battery/results/<mappe>
+```
+
 ## Den simulerede borger
 
 I DCR-tilstandene bekræfter borgeren hver kladde ("Jeg har forstået … Er det korrekt?"). Den simulerede borger bekræfter kun kladder, der passer til scenariets forventning (det rigtige emne, den rigtige værdi), og afviser resten, som en borger der ved, hvad den mente. Antallet af afviste kladder står i `summary.md` som *Fejltolkninger fanget af bekræftelsen*: det er bekræftelsens (FR-HITL-1) bidrag.
@@ -64,7 +72,7 @@ Med `--confirm-all` bekræftes alt, så man kan se, hvordan DCR-tilstandene klar
 Hvert scenarie har:
 
 - `turns`: borgerens beskeder. En besked kan også være `{ "say": "...", "draft": "reject" }`, hvis kladden skal afvises (i LlmOnly sendes `rejectText` i stedet).
-  - `"invalid": true`: beskeden er ikke et gyldigt svar (fx "efterskole"); en kladde, botten laver ud fra den, afvises og tælles som en fejltolkning.
+  - `"invalid": true`: beskeden er ikke et gyldigt svar (fx "efterskole"); enhver kladde, botten laver ud fra den (et svar eller et emne), afvises og tælles som en fejltolkning.
   - `"optional": true`: sendes kun, hvis botten lige har stillet et spørgsmål (fx et "ja" til "Vil du starte på Erhvervsuddannelse?").
 - `expected.executed` / `notExecuted` / `values`: hvad DCR's tilstand skal være til sidst (kun DCR-tilstandene).
 - `expected.mustContain`: tekst, svaret skal indeholde; `a|b` betyder a eller b.
