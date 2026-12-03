@@ -1,0 +1,19 @@
+{
+  "StartedAt": "2026-12-02T17:29:34.6817433+01:00",
+  "FinishedAt": "2026-12-02T17:42:28.0593632+01:00",
+  "GraphId": "2012392",
+  "ScenarioFile": "battery/scenarios/su-faq.jsonc",
+  "ScenarioCount": 38,
+  "Modes": [
+    "DcrStrict",
+    "DcrGuided",
+    "LlmOnly"
+  ],
+  "Runs": 3,
+  "PromptVersion": "v6",
+  "Provider": "OpenAi",
+  "ModelId": "gpt-4.1-mini",
+  "Temperature": 0,
+  "GitCommit": "c92180a",
+  "ConfirmAllDrafts": false
+}
