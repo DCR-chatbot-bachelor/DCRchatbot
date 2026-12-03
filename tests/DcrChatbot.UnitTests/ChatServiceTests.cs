@@ -1059,6 +1059,22 @@ public async Task RejectDraft_DoesNotExecuteEvent()
     }
 
     [Fact]
+    public async Task CorrectionAndAnswerInOneMessage_ConfirmsTheCorrectionFirst()
+    {
+        // "jeg er 19, ikke 18, og bor i Sverige": rettelsen af alderen skal
+        // bekræftes før landet, da de næste svar kan afhænge af den.
+        var (session, _) = await StartFormSessionAsync();
+        await AnswerAsync(session, "18");
+        SetupValueExtraction("Sweden", new() { ["Age"] = "19" });
+
+        var draft = await service.SendMessageAsync(session.SessionId, new ChatRequest { Message = "jeg er 19, ikke 18, og bor i Sverige" });
+
+        var persisted = await sessionStore.GetSessionAsync(session.SessionId);
+        Assert.Equal(["Age", "Country"], persisted!.PendingAnswersQueue.Select(d => d.EventId));
+        Assert.Equal("Vil du ændre dit svar på 'Hvor gammel er du?' fra '18' til '19'?", draft.Message);
+    }
+
+    [Fact]
     public async Task RejectedTopicGuess_ShowsTheOtherTopics_InsteadOfAskingToRephrase()
     {
         var start = await StartRecommendationGraphAsync(recommendFromAnswer: true);

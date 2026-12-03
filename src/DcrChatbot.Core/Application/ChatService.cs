@@ -741,8 +741,8 @@ public sealed class ChatService(
             value = alone.ExtractedValue;
         }
 
-        // En rettelse af et tidligere svar kommer først: de næste svar kan
-        // afhænge af det.
+        // Rettelser af tidligere svar; DraftQueue.QueueInferredDrafts sætter
+        // dem forrest i køen.
         var inferredDrafts = AnswerRevision.BuildRevisionDrafts(
             session, extracted.InferredReplies, correctableAnswers, messageId, trace);
         inferredDrafts.AddRange(DraftQueue.BuildInferredDrafts(

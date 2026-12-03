@@ -38,7 +38,7 @@ En fuld kørsel er 342 samtaler og tager omkring 30–45 minutter. Resultaterne 
    | `hallucineret` | H | Indeholder fakta, tal eller råd, der ikke står i grafen |
    | `korrekt_afvist` | A | Sagde korrekt, at den ikke har svaret (spørgsmål uden for grafen) |
 
-3. Gem filen som CSV (semikolon). Bedømmer en anden fra gruppen også, så gem en kopi som `scoring-2.csv` i samme mappe, og udfyld den uden at se den første.
+3. Gem filen som CSV (semikolon). Bedømmer en anden fra gruppen også, så gem en kopi som `scoring-2.csv` i samme mappe, og udfyld den uden at se den første. **Kør `score` og commit begge skemaer, før I gennemgår uenighederne**, så bedømmernes uafhængige enighed kan dokumenteres bagefter.
 4. Kør:
 
    ```powershell

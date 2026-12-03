@@ -262,12 +262,17 @@ public static class ResultWriter
         string.Join("\n", result.Transcript
             .Skip(1)
             .Where(t => t.Speaker != "Handling" && !IsDraftPrompt(t))
-            .Select(t => $"{t.Speaker}: {t.Text}"));
+            .Select(t => $"{t.Speaker}: {WithoutReconfirmation(t.Text)}"));
 
     private static bool IsDraftPrompt(TranscriptLine line) =>
         line.Speaker == "Bot" &&
         (line.Text.StartsWith("Jeg har forstået '", StringComparison.Ordinal) ||
          line.Text.StartsWith("Vil du ændre dit svar", StringComparison.Ordinal));
+
+    // Genbekræftelsen ("Er dit svar på … stadig …?") er en kladde ligesom
+    // ovenfor, men står i samme besked som svaret; kun den linje fjernes.
+    private static string WithoutReconfirmation(string text) =>
+        string.Join("\n", text.Split('\n').Where(line => !line.StartsWith("Er dit svar på '", StringComparison.Ordinal))).TrimEnd();
 
     private static IEnumerable<(string Label, Func<List<RunResult>, string> Value)> OverallRows() =>
     [

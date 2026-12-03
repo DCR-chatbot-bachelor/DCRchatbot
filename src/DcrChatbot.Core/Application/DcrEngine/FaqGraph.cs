@@ -58,7 +58,7 @@ public static class FaqGraph
     public static DcrEvent? GetNextAnswerablePendingEvent(
         GraphState? state, IReadOnlyCollection<string> recommendedTopicIds) =>
         state?.Events
-            .Where(e => e.IsEnabled && (e.IsPending || e.IsProductive) && IsCitizenQuestion(e) &&
+            .Where(e => e.IsEnabled && (e.IsPending || (e.IsExecuted != true && e.IsProductive)) && IsCitizenQuestion(e) &&
                         (e.IsExecuted != true || !IsTopic(e)) &&
                         !recommendedTopicIds.Contains(e.Id, StringComparer.OrdinalIgnoreCase))
             .OrderBy(e => e.Sequence)

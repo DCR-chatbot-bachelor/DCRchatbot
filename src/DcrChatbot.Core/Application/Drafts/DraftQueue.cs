@@ -70,7 +70,11 @@ public static class DraftQueue
         session.ParkedAnswers.RemoveAll(parked =>
             inferredDrafts.Concat(session.PendingAnswersQueue).Any(d =>
                 string.Equals(d.EventId, parked.EventId, StringComparison.OrdinalIgnoreCase)));
-        session.PendingAnswersQueue.AddRange(inferredDrafts);
+
+        // En rettelse af et tidligere svar bekræftes før alt andet, også før
+        // svaret på det stillede spørgsmål: de næste svar kan afhænge af den.
+        session.PendingAnswersQueue.InsertRange(0, inferredDrafts.Where(d => d.PreviousValue is not null));
+        session.PendingAnswersQueue.AddRange(inferredDrafts.Where(d => d.PreviousValue is null));
 
         ParkBlockedDrafts(session);
         DropBlockedDraftsAtFront(session);
