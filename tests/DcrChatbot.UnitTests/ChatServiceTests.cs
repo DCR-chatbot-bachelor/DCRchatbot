@@ -1075,6 +1075,57 @@ public async Task RejectDraft_DoesNotExecuteEvent()
     }
 
     [Fact]
+    public async Task CorrectionOnly_DoesNotRetryTheCurrentQuestion_WithoutTheCorrectionContext()
+    {
+        // "mit efternavn er Hansen-Lund", mens botten spørger om adressen: en
+        // ny udtrækning uden tidligere svar kunne tage efternavnet som adresse.
+        var (session, _) = await StartSuFormAsync();
+        await AnswerAsync(session, "Peter Hansen");
+        llmService.Invocations.Clear();
+        SetupValueExtraction(null, new() { ["A8"] = "Peter Hansen-Lund" });
+
+        var draft = await service.SendMessageAsync(session.SessionId, new ChatRequest { Message = "mit efternavn er Hansen-Lund" });
+
+        Assert.Equal("A8", draft.PendingDraft!.EventId);
+        var persisted = await sessionStore.GetSessionAsync(session.SessionId);
+        Assert.Equal(["A8"], persisted!.PendingAnswersQueue.Select(d => d.EventId));
+        llmService.Verify(s => s.ExtractValueAsync(It.IsAny<string>(), It.IsAny<DcrEvent>(), It.IsAny<IEnumerable<DcrEvent>>(), It.IsAny<LlmOptions>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task CorrectionAfterTheFormIsFinished_BecomesARevisionDraft()
+    {
+        var (session, _) = await StartSuFormAsync();
+        await AnswerAsync(session, "Peter Hansen");
+        await AnswerAsync(session, "Søvej 3");
+        await AnswerAsync(session, "gym");
+        SetupLlmMatch(null!, null);
+        SetupValueExtraction(null, new() { ["A9"] = "Søvej 5" });
+
+        var draft = await service.SendMessageAsync(session.SessionId, new ChatRequest { Message = "nej vent, jeg bor på Søvej 5" });
+
+        Assert.Equal("A9", draft.PendingDraft!.EventId);
+        Assert.Equal("Søvej 3", draft.PendingDraft.PreviousValue);
+        Assert.Equal("Vil du ændre dit svar på 'Hvad er din adresse?' fra 'Søvej 3' til 'Søvej 5'?", draft.Message);
+    }
+
+    [Fact]
+    public async Task UnrelatedQuestionAfterTheFormIsFinished_StillShowsTheTopics()
+    {
+        var (session, _) = await StartSuFormAsync();
+        await AnswerAsync(session, "Peter Hansen");
+        await AnswerAsync(session, "Søvej 3");
+        await AnswerAsync(session, "gym");
+        SetupLlmMatch(null!, null);
+        SetupValueExtraction(null);
+
+        var response = await service.SendMessageAsync(session.SessionId, new ChatRequest { Message = "hvad er vejret?" });
+
+        Assert.Null(response.PendingDraft);
+        Assert.Contains("jeg kan hjælpe dig med disse emner", response.Message);
+    }
+
+    [Fact]
     public async Task RejectedTopicGuess_ShowsTheOtherTopics_InsteadOfAskingToRephrase()
     {
         var start = await StartRecommendationGraphAsync(recommendFromAnswer: true);

@@ -38,10 +38,20 @@ public static class Csv
             .ToList();
     }
 
-    private static string Quote(string value) =>
-        value.IndexOfAny([Separator, '"', '\n', '\r']) >= 0
+    private static string Quote(string value)
+    {
+        // En celle, der starter med =, +, - eller @, kører Excel som en
+        // formel. Borgerens beskeder og bottens svar kommer udefra, så sådan
+        // en celle gøres til tekst med en apostrof foran (CSV-injection).
+        if (value.Length > 0 && "=+-@\t\r".Contains(value[0]))
+        {
+            value = "'" + value;
+        }
+
+        return value.IndexOfAny([Separator, '"', '\n', '\r']) >= 0
             ? $"\"{value.Replace("\"", "\"\"")}\""
             : value;
+    }
 
     // Felter i anførselstegn kan indeholde semikolon, linjeskift og "".
     // Excel kan også have gemt med komma, hvis den danske indstilling mangler.

@@ -606,6 +606,16 @@ public sealed class ChatService(
                     return await CreateDraftAsync(session, message, messageId, cancellationToken, mayRoute: false);
                 }
 
+                // En rettelse efter at formularen er udfyldt ("nej vent, min
+                // adresse er …") bliver en rettelses-kladde (FR-HITL-2).
+                var revisions = await FindRevisionsAsync(session, message, messageId, cancellationToken);
+                if (revisions.Count > 0)
+                {
+                    DraftQueue.QueueInferredDrafts(session, revisions);
+                    trace.RecordOutcome("draft_created");
+                    return ToResponse(session, DescribeDraft(session.PendingAnswersQueue[0]));
+                }
+
                 // Fx "hvad kan jeg få hjælp til?" eller noget, grafen ikke
                 // dækker: vis grafens emner i stedet for blot at afvise. Også
                 // i DcrGuided: et svar, DCR ikke har valgt, kunne føre
@@ -683,12 +693,37 @@ public sealed class ChatService(
         trace.RecordOutcome("draft_created");
 
         // Kladderne vises ét ad gangen; beskeden beskriver den første.
-        var first = session.PendingAnswersQueue[0];
-        return ToResponse(
-            session,
-            first.PreviousValue is not null
-                ? $"Vil du ændre dit svar på '{first.Question}' fra '{first.PreviousValue}' til '{first.ProposedValue}'?"
-                : $"Jeg har forstået '{first.Question}' som '{first.ProposedValue}'. Er det korrekt?");
+        return ToResponse(session, DescribeDraft(session.PendingAnswersQueue[0]));
+    }
+
+    private static string DescribeDraft(PendingAnswer draft) =>
+        draft.PreviousValue is not null
+            ? $"Vil du ændre dit svar på '{draft.Question}' fra '{draft.PreviousValue}' til '{draft.ProposedValue}'?"
+            : $"Jeg har forstået '{draft.Question}' som '{draft.ProposedValue}'. Er det korrekt?";
+
+    // Rettelser af udfyldte svar i en besked, der ikke besvarer et stillet
+    // spørgsmål. Det første rettelige svar er hovedfeltet i udtrækningen;
+    // en værdi til det tæller også som en rettelse. Kun ændrede, gyldige
+    // værdier bliver til kladder (se AnswerRevision.BuildRevisionDrafts).
+    private async Task<List<PendingAnswer>> FindRevisionsAsync(
+        ChatSession session, string message, string? messageId, CancellationToken cancellationToken)
+    {
+        var correctableAnswers = FaqGraph.GetCorrectableAnswers(session.CurrentGraphState);
+        if (correctableAnswers.Count == 0)
+        {
+            return [];
+        }
+
+        var main = correctableAnswers[0];
+        var (extracted, _) = await llmService.ExtractValueAsync(
+            message, main, correctableAnswers.Skip(1).ToList(), llmOptions, cancellationToken);
+        var replies = new Dictionary<string, string>(extracted.InferredReplies, StringComparer.OrdinalIgnoreCase);
+        if (!string.IsNullOrWhiteSpace(extracted.ExtractedValue))
+        {
+            replies.TryAdd(main.Id, extracted.ExtractedValue);
+        }
+
+        return AnswerRevision.BuildRevisionDrafts(session, replies, correctableAnswers, messageId, trace);
     }
 
     // Beskeden er et svar på det spørgsmål, botten har stillet, og måske på
@@ -734,7 +769,10 @@ public sealed class ChatService(
         // afledte svar, men ikke svaret på det stillede spørgsmål
         // ("jens, jeg bor lige her …"). Spurgt alene finder den det, så
         // i netop det tilfælde spørges der én gang til.
-        if (string.IsNullOrWhiteSpace(value) && extracted.InferredReplies.Count > 0)
+        // En ren rettelse af et tidligere svar er ikke et svar på det stillede
+        // spørgsmål; spurgt igen uden rettelsen kunne den blive læst som ét.
+        if (string.IsNullOrWhiteSpace(value) &&
+            extracted.InferredReplies.Keys.Any(id => otherOpenEvents.Any(e => string.Equals(e.Id, id, StringComparison.OrdinalIgnoreCase))))
         {
             var (alone, _) = await llmService.ExtractValueAsync(
                 message, pendingEvent, [], llmOptions, cancellationToken);
