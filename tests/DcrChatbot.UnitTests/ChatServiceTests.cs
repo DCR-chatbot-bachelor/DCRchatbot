@@ -628,12 +628,12 @@ public async Task RejectDraft_DoesNotExecuteEvent()
     [Fact]
     public async Task InferredReplies_SkipsUnknownPrimaryInvalidAndAlreadyExecutedEvents()
     {
-        var (session, _) = await StartFormSessionAsync(alreadyExecuted: "height");
+        var (session, _) = await StartFormSessionAsync(alreadyExecuted: "height=180");
         SetupValueExtraction("18", new()
         {
             ["Age"] = "99",          // det stillede spørgsmål selv
             ["Country"] = "Norway",  // ikke en gyldig værdi
-            ["height"] = "180",      // allerede udført
+            ["height"] = "180",      // allerede besvaret med samme værdi: en gentagelse, ikke en rettelse
             ["opfundet"] = "ja"      // findes ikke i grafen
         });
 
@@ -1032,7 +1032,110 @@ public async Task RejectDraft_DoesNotExecuteEvent()
 
         var response = await service.RejectDraftAsync(session.SessionId, revision.PendingDraft!.Id);
 
-        Assert.Equal("Okay, dit svar på 'Hvor gammel er du?' er stadig '18'.", response.Message);
+        // Formularen fortsætter med det spørgsmål, botten mangler svar på.
+        Assert.Equal("Okay, dit svar på 'Hvor gammel er du?' er stadig '18'.\n\nHvilket land bor du i?", response.Message);
+    }
+
+    [Fact]
+    public async Task CorrectionInAMessage_BecomesARevisionDraft_ThatTheCitizenConfirms()
+    {
+        // "nej vent, jeg er 19": borgeren retter et tidligere svar, mens botten
+        // spørger om landet. Rettelsen bekræftes som med blyanten (FR-HITL-2).
+        var (session, _) = await StartFormSessionAsync();
+        await AnswerAsync(session, "18");
+        SetupValueExtraction(null, new() { ["Age"] = "19" });
+
+        var draft = await service.SendMessageAsync(session.SessionId, new ChatRequest { Message = "nej vent, jeg er 19" });
+
+        Assert.Equal("Age", draft.PendingDraft!.EventId);
+        Assert.Equal("18", draft.PendingDraft.PreviousValue);
+        Assert.Equal("Vil du ændre dit svar på 'Hvor gammel er du?' fra '18' til '19'?", draft.Message);
+
+        var confirmed = await service.ConfirmDraftAsync(session.SessionId, draft.PendingDraft.Id);
+
+        Assert.StartsWith("Dit svar på 'Hvor gammel er du?' er ændret fra '18' til '19'.", confirmed.Message);
+        Assert.EndsWith("Hvilket land bor du i?", confirmed.Message);
+        dcrRepository.Verify(r => r.ExecuteEventAsync("graph-1", "sim-1", "Age", "19", It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task CorrectionAndAnswerInOneMessage_ConfirmsTheCorrectionFirst()
+    {
+        // "jeg er 19, ikke 18, og bor i Sverige": rettelsen af alderen skal
+        // bekræftes før landet, da de næste svar kan afhænge af den.
+        var (session, _) = await StartFormSessionAsync();
+        await AnswerAsync(session, "18");
+        SetupValueExtraction("Sweden", new() { ["Age"] = "19" });
+
+        var draft = await service.SendMessageAsync(session.SessionId, new ChatRequest { Message = "jeg er 19, ikke 18, og bor i Sverige" });
+
+        var persisted = await sessionStore.GetSessionAsync(session.SessionId);
+        Assert.Equal(["Age", "Country"], persisted!.PendingAnswersQueue.Select(d => d.EventId));
+        Assert.Equal("Vil du ændre dit svar på 'Hvor gammel er du?' fra '18' til '19'?", draft.Message);
+    }
+
+    [Fact]
+    public async Task CorrectionOnly_DoesNotRetryTheCurrentQuestion_WithoutTheCorrectionContext()
+    {
+        // "mit efternavn er Hansen-Lund", mens botten spørger om adressen: en
+        // ny udtrækning uden tidligere svar kunne tage efternavnet som adresse.
+        var (session, _) = await StartSuFormAsync();
+        await AnswerAsync(session, "Peter Hansen");
+        llmService.Invocations.Clear();
+        SetupValueExtraction(null, new() { ["A8"] = "Peter Hansen-Lund" });
+
+        var draft = await service.SendMessageAsync(session.SessionId, new ChatRequest { Message = "mit efternavn er Hansen-Lund" });
+
+        Assert.Equal("A8", draft.PendingDraft!.EventId);
+        var persisted = await sessionStore.GetSessionAsync(session.SessionId);
+        Assert.Equal(["A8"], persisted!.PendingAnswersQueue.Select(d => d.EventId));
+        llmService.Verify(s => s.ExtractValueAsync(It.IsAny<string>(), It.IsAny<DcrEvent>(), It.IsAny<IEnumerable<DcrEvent>>(), It.IsAny<LlmOptions>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task CorrectionAfterTheFormIsFinished_BecomesARevisionDraft()
+    {
+        var (session, _) = await StartSuFormAsync();
+        await AnswerAsync(session, "Peter Hansen");
+        await AnswerAsync(session, "Søvej 3");
+        await AnswerAsync(session, "gym");
+        SetupLlmMatch(null!, null);
+        SetupValueExtraction(null, new() { ["A9"] = "Søvej 5" });
+
+        var draft = await service.SendMessageAsync(session.SessionId, new ChatRequest { Message = "nej vent, jeg bor på Søvej 5" });
+
+        Assert.Equal("A9", draft.PendingDraft!.EventId);
+        Assert.Equal("Søvej 3", draft.PendingDraft.PreviousValue);
+        Assert.Equal("Vil du ændre dit svar på 'Hvad er din adresse?' fra 'Søvej 3' til 'Søvej 5'?", draft.Message);
+    }
+
+    [Fact]
+    public async Task UnrelatedQuestionAfterTheFormIsFinished_StillShowsTheTopics()
+    {
+        var (session, _) = await StartSuFormAsync();
+        await AnswerAsync(session, "Peter Hansen");
+        await AnswerAsync(session, "Søvej 3");
+        await AnswerAsync(session, "gym");
+        SetupLlmMatch(null!, null);
+        SetupValueExtraction(null);
+
+        var response = await service.SendMessageAsync(session.SessionId, new ChatRequest { Message = "hvad er vejret?" });
+
+        Assert.Null(response.PendingDraft);
+        Assert.Contains("jeg kan hjælpe dig med disse emner", response.Message);
+    }
+
+    [Fact]
+    public async Task RejectedTopicGuess_ShowsTheOtherTopics_InsteadOfAskingToRephrase()
+    {
+        var start = await StartRecommendationGraphAsync(recommendFromAnswer: true);
+        SetupLlmMatch("hjaelp", null);
+        var draft = await service.SendMessageAsync(start.SessionId, new ChatRequest { Message = "hvad kan jeg spørge om?" });
+
+        var response = await service.RejectDraftAsync(start.SessionId, draft.PendingDraft!.Id);
+
+        Assert.Equal("Okay, så har jeg misforstået dig. Jeg kan hjælpe dig med disse emner:", response.Message);
+        Assert.Equal(["foerstegang"], response.Suggestions.Select(s => s.EventId));
     }
 
     [Fact]
@@ -1087,9 +1190,12 @@ public async Task RejectDraft_DoesNotExecuteEvent()
     // Som formularen i "SU faq": "hjælp" (ja) åbner navn → adresse →
     // uddannelse med condition-pile; uddannelse gør "Tak!" pending, og
     // fortryd (A12) lukker formularen og forsvinder, når den er udfyldt.
+    // Som i DCR gør et nyt navn (response) adressen pending igen, og en
+    // pending adresse spærrer uddannelsen (milestone).
     private sealed class FakeSuForm
     {
         private readonly Dictionary<string, string?> executed = new(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> pendingAgain = new(StringComparer.OrdinalIgnoreCase);
         private bool formOpen;
 
         private bool Done(string id) => executed.ContainsKey(id);
@@ -1101,7 +1207,7 @@ public async Task RejectDraft_DoesNotExecuteEvent()
                 new DcrEvent { Id = "hjælp", Label = "Jeg vil gerne have hjælp til at søge SU", DataType = "choice", Roles = "User", Sequence = 0, Included = true, IsEnabled = true, IsExecuted = Done("hjælp") ? true : null, ChoiceValues = "Ja (ja), Nej (nej)" },
                 Field("A8", "Hvad er dit fulde navn?", "text", 1, enabled: formOpen),
                 Field("A9", "Hvad er din adresse?", "text", 2, enabled: formOpen && Done("A8")),
-                Field("A17", "Hvilken uddannelse skal du i gang med?", "choice", 3, enabled: formOpen && Done("A9"), "Gymnasium (gym), Erhvervsuddannelse (eud)"),
+                Field("A17", "Hvilken uddannelse skal du i gang med?", "choice", 3, enabled: formOpen && Done("A9") && !pendingAgain.Contains("A9"), "Gymnasium (gym), Erhvervsuddannelse (eud)"),
                 new DcrEvent { Id = "A18", Label = "Tak! Vi har noteret dine oplysninger.", DataType = "label", Roles = "Chatbot", Sequence = 4, Included = formOpen, IsEnabled = formOpen, IsPending = Done("A17") && !Done("A18"), IsExecuted = Done("A18") ? true : null },
                 new DcrEvent { Id = "A12", Label = "jeg vil ikke ansøge alligevel", DataType = "choice", Roles = "User", Sequence = 5, Included = formOpen && !Done("A17"), IsEnabled = formOpen && !Done("A17"), IsExecuted = Done("A12") ? true : null, ChoiceValues = "Ja (ja), Nej (nej)" }
             ]
@@ -1109,6 +1215,8 @@ public async Task RejectDraft_DoesNotExecuteEvent()
 
         public void Execute(string id, string? value)
         {
+            if (id == "A8" && Done("A9")) pendingAgain.Add("A9");
+            pendingAgain.Remove(id);
             executed[id] = value;
             if (id == "hjælp" && value == "ja") formOpen = true;
             if (id == "A12") formOpen = false;
@@ -1117,9 +1225,51 @@ public async Task RejectDraft_DoesNotExecuteEvent()
         private DcrEvent Field(string id, string label, string dataType, int sequence, bool enabled, string choiceValues = "") => new()
         {
             Id = id, Label = label, DataType = dataType, Roles = "User", Sequence = sequence, ChoiceValues = choiceValues,
-            Included = formOpen, IsEnabled = enabled, IsPending = formOpen && !Done(id),
+            Included = formOpen, IsEnabled = enabled, IsPending = formOpen && (!Done(id) || pendingAgain.Contains(id)),
             IsExecuted = Done(id) ? true : null, Value = executed.GetValueOrDefault(id)
         };
+    }
+
+    [Fact]
+    public async Task CorrectingTheName_AsksToReconfirmTheAddress_InsteadOfEndingTheForm()
+    {
+        // Et nyt navn gør adressen pending igen i grafen og spærrer
+        // uddannelsen; formularen er altså ikke færdig.
+        var (session, _) = await StartSuFormAsync();
+        await AnswerAsync(session, "Peter Hansen");
+        await AnswerAsync(session, "Søvej 3");
+        SetupValueExtraction(null, new() { ["A8"] = "Peter Hansen-Lund" });
+        var revision = await service.SendMessageAsync(session.SessionId, new ChatRequest { Message = "mit efternavn er Hansen-Lund" });
+
+        var corrected = await service.ConfirmDraftAsync(session.SessionId, revision.PendingDraft!.Id);
+
+        Assert.DoesNotContain("afsluttet", corrected.Message);
+        Assert.EndsWith("Er dit svar på 'Hvad er din adresse?' stadig 'Søvej 3'?", corrected.Message);
+        Assert.Equal("A9", corrected.PendingDraft!.EventId);
+        Assert.Equal("Søvej 3", corrected.PendingDraft.ProposedValue);
+
+        // Bekræftes adressen, fortsætter formularen med uddannelsen.
+        var next = await service.ConfirmDraftAsync(session.SessionId, corrected.PendingDraft.Id);
+        Assert.Equal("Hvilken uddannelse skal du i gang med?", next.Message);
+    }
+
+    [Fact]
+    public async Task RejectingTheReconfirmation_AsksForTheAnswerAgain()
+    {
+        var (session, _) = await StartSuFormAsync();
+        await AnswerAsync(session, "Peter Hansen");
+        await AnswerAsync(session, "Søvej 3");
+        SetupValueExtraction(null, new() { ["A8"] = "Peter Hansen-Lund" });
+        var revision = await service.SendMessageAsync(session.SessionId, new ChatRequest { Message = "mit efternavn er Hansen-Lund" });
+        var corrected = await service.ConfirmDraftAsync(session.SessionId, revision.PendingDraft!.Id);
+
+        var rejected = await service.RejectDraftAsync(session.SessionId, corrected.PendingDraft!.Id);
+
+        Assert.Equal("Okay, så spørger jeg igen: Hvad er din adresse?", rejected.Message);
+
+        // Et nyt svar på det tidligere besvarede spørgsmål kan bekræftes og udføres.
+        var newAddress = await AnswerAsync(session, "Skovvej 7");
+        Assert.Equal("Hvilken uddannelse skal du i gang med?", newAddress.Message);
     }
 
     private async Task<(ChatSession Session, FakeSuForm Graph)> StartSuFormAsync()
@@ -1621,10 +1771,12 @@ public async Task RejectDraft_DoesNotExecuteEvent()
 
     private async Task<(ChatSession Session, FakeFormGraph Graph)> StartFormSessionAsync(params string[] alreadyExecuted)
     {
+        // "height" er udført uden værdi; "height=180" med værdien 180.
         var graph = new FakeFormGraph();
-        foreach (var eventId in alreadyExecuted)
+        foreach (var executed in alreadyExecuted)
         {
-            graph.Execute(eventId);
+            var parts = executed.Split('=', 2);
+            graph.Execute(parts[0], parts.Length > 1 ? parts[1] : null);
         }
 
         var session = await StartSessionAsync(graph.State());

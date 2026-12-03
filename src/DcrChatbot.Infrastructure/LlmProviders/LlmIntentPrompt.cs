@@ -101,9 +101,15 @@ internal static class LlmIntentPrompt
             Do not extract or infer any value from the message.
             A message that names, quotes or rephrases an event's topic matches
             that event, even if it contains words such as "help" or "hjælp".
-            Return null only when the message is not about any of the events,
-            for example a greeting, a general question such as "what can you
-            help me with?", or a topic none of the events cover.
+            Match on what the user wants to know, not on shared words. An event
+            about getting help to apply only matches when the user asks for
+            help with applying or wants to start an application; a question
+            about a rule, a condition or a deadline matches the event whose
+            answer covers that rule instead.
+            Return null when the message is not about any of the events, for
+            example a greeting, a general question about what you can do or
+            what the user can ask about (even if it contains "help" or
+            "hjælp"), or a topic none of the events cover.
             Return only JSON with exactly one field:
             MatchedEventId (string or null).
             """;
@@ -163,16 +169,24 @@ internal static class LlmIntentPrompt
             Event:
             {ToPromptJson(DescribeEvent(matchedEvent))}
 
-            Other open events:
-            {ToPromptJson(otherOpenEvents.Select(DescribeEvent))}
+            Other events:
+            {ToPromptJson(otherOpenEvents.Select(DescribeOtherEvent))}
+
+            First check whether the message corrects an other event that has a
+            currentAnswer (the user changes an answer they gave before). Such a
+            correction goes in InferredReplies under that event's id, and it is
+            not an answer to the main event: then ExtractedValue is null unless
+            the message also answers the main event.
 
             Extract only the value that answers this event. For example,
             "Jeg er 18 år" for an integer event returns "18".
             Do not judge whether the answer is complete, realistic or correct:
             the citizen confirms it afterwards. For a text event, return what
             the user wrote as their answer, e.g. "jens" for a full name or
-            "lige her" for an address. Return null only when the message does
-            not try to answer the event at all.
+            "lige her" for an address. Return null when the message does not
+            try to answer the event: for example when the user asks a
+            question, wants to stop or skip the question, or corrects an
+            earlier answer. Never return such a message as the answer.
             A message often answers several events at once. Take each part
             for its own event: for "jens, og jeg bor lige her og går på
             gymnasiet" asked about the name, ExtractedValue is "jens", and
@@ -180,8 +194,17 @@ internal static class LlmIntentPrompt
             vague part still counts as the answer: for "derhjemme, og jeg
             læser til lærer" asked about the address, ExtractedValue is
             "derhjemme".
-            If the message also clearly answers some of the other open events,
+            If the message also clearly answers some of the other events,
             put those answers in InferredReplies, keyed by their event id.
+            An other event with a currentAnswer has been answered already: put
+            it in InferredReplies only when the user clearly corrects that
+            answer to something else (for example "undskyld, jeg mente
+            Søren, ikke Peter"), with the new value. When the user corrects
+            only part of an answer (for example only the house number or the
+            surname), give the whole corrected answer: the currentAnswer with
+            that part changed, not the changed part alone. A correction always goes
+            in InferredReplies under the id of the event it corrects, never in
+            ExtractedValue: ExtractedValue only ever answers the main event.
             Never include the main event in InferredReplies, and never guess:
             leave InferredReplies empty when nothing else is clearly answered.
             For choice events, every value must be one of their allowedValues.
@@ -220,6 +243,21 @@ internal static class LlmIntentPrompt
         choices = EventValidator.GetChoiceOptions(dcrEvent)
             .Select(option => new { label = option.Label, value = option.Value })
     };
+
+    // Et tidligere besvaret felt får sit nuværende svar med, så modellen kan
+    // se forskel på en rettelse og en gentagelse (FR-HITL-2).
+    private static object DescribeOtherEvent(DcrEvent dcrEvent) => dcrEvent.IsExecuted == true
+        ? new
+        {
+            id = dcrEvent.Id,
+            label = dcrEvent.Label,
+            dataType = dcrEvent.DataType,
+            allowedValues = EventValidator.GetChoiceValues(dcrEvent),
+            choices = EventValidator.GetChoiceOptions(dcrEvent)
+                .Select(option => new { label = option.Label, value = option.Value }),
+            currentAnswer = AnswerValues.GetAnswerValue(dcrEvent)
+        }
+        : DescribeEvent(dcrEvent);
 
     // Afgør om borgerens fritekst bekræfter eller afviser kladden.
     public static string BuildConfirmationPrompt(string userMessage, PendingAnswer draft) =>

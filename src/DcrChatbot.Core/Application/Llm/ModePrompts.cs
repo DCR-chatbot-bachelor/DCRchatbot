@@ -74,7 +74,9 @@ public static class ModePrompts
 
         Write the reply to the citizen in Danish. Use only information from the
         official answer: do not add facts, numbers, links or advice that are not
-        in it. Focus on what the citizen asked about and keep it short. If the
+        in it. Keep every fact that is relevant to what the citizen asked,
+        including conditions, limits and where to do things; you may leave out
+        parts that are clearly about something else. Keep it short. If the
         official answer does not cover exactly what they asked, give its most
         relevant part.
         """;

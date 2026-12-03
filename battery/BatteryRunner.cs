@@ -44,6 +44,7 @@ public sealed class BatteryRunner(
         "Det kan jeg desværre ikke hjælpe med",
         "Jeg har desværre ikke et svar på det spørgsmål",
         "Prøv at omformulere dit spørgsmål",
+        "så har jeg misforstået dig",
         ModePrompts.LlmOnlyNoAnswer.TrimEnd('.')
     ];
 
@@ -117,7 +118,7 @@ public sealed class BatteryRunner(
         for (var i = 0; i < MaxDraftsPerTurn && response.PendingDraft is { } draft; i++)
         {
             var scripted = i == 0 && (turn.RejectsDraft || turn.ConfirmsDraft);
-            var misread = turn.Invalid && !draft.IsEventMatch;
+            var misread = turn.Invalid;
             var confirm = scripted
                 ? turn.ConfirmsDraft
                 : confirmAllDrafts || (!misread && IsExpected(draft, expected));

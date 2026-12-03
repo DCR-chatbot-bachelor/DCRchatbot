@@ -16,11 +16,17 @@ using Microsoft.Extensions.Configuration;
 //   dotnet run --project battery -- --modes DcrStrict,LlmOnly
 //   dotnet run --project battery -- --confirm-all            borgeren bekræfter alle kladder
 //   dotnet run --project battery -- score battery/results/<mappe>
+//   dotnet run --project battery -- summary battery/results/<mappe>   skriv summary.md/.csv igen
 
 var repoRoot = FindRepoRoot();
 if (args.Length > 0 && args[0] == "score")
 {
     return args.Length > 1 ? Scoring.Run(Path.GetFullPath(args[1])) : Usage();
+}
+
+if (args.Length > 0 && args[0] == "summary")
+{
+    return args.Length > 1 ? ResultWriter.Resummarize(Path.GetFullPath(args[1])) : Usage();
 }
 
 var options = ParseArgs(args);
@@ -44,9 +50,14 @@ if (llmOptions.PromptVersion != PromptCatalog.Version)
     return 1;
 }
 
-if (!llmOptions.HasApiKeyForProvider() || string.IsNullOrWhiteSpace(dcrOptions.RootUrl))
+// DcrRepositoryClient sender alle tre ved hvert kald; mangler én, skal
+// kørslen stoppe her frem for at bruge tiden på godkendelsesfejl.
+if (!llmOptions.HasApiKeyForProvider() ||
+    string.IsNullOrWhiteSpace(dcrOptions.RootUrl) ||
+    string.IsNullOrWhiteSpace(dcrOptions.ApiKey) ||
+    string.IsNullOrWhiteSpace(dcrOptions.Token))
 {
-    Console.Error.WriteLine("API-nøglen til LLM'en eller Dcr:RootUrl mangler. Sæt dem med dotnet user-secrets (se README).");
+    Console.Error.WriteLine("API-nøglen til LLM'en, Dcr:RootUrl, Dcr:ApiKey eller Dcr:Token mangler. Sæt dem med dotnet user-secrets (se README).");
     return 1;
 }
 
@@ -166,6 +177,7 @@ static int Usage()
         Brug:
           dotnet run --project battery [-- --runs N] [--modes DcrStrict,DcrGuided,LlmOnly] [--only S01,S02] [--confirm-all] [--scenarios fil] [--out mappe]
           dotnet run --project battery -- score <resultatmappe>
+          dotnet run --project battery -- summary <resultatmappe>
         """);
     return 1;
 }
@@ -230,23 +242,38 @@ static string FindRepoRoot()
     return Directory.GetCurrentDirectory();
 }
 
+// Commit'en, kørslen hører til. Er koden eller scenarierne ændret uden at
+// være committet, står det med, så resultatet ikke tilskrives en commit,
+// der ikke indeholder den kode, der faktisk kørte.
 static string GitCommit(string repoRoot)
+{
+    var commit = RunGit(repoRoot, "rev-parse --short HEAD");
+    if (string.IsNullOrWhiteSpace(commit))
+    {
+        return "ukendt";
+    }
+
+    var changes = RunGit(repoRoot, "status --porcelain -- src battery/*.cs battery/*.csproj battery/scenarios");
+    return string.IsNullOrWhiteSpace(changes) ? commit : $"{commit} + lokale ændringer";
+}
+
+static string? RunGit(string repoRoot, string arguments)
 {
     try
     {
-        using var git = Process.Start(new ProcessStartInfo("git", "rev-parse --short HEAD")
+        using var git = Process.Start(new ProcessStartInfo("git", arguments)
         {
             WorkingDirectory = repoRoot,
             RedirectStandardOutput = true,
             UseShellExecute = false
         });
-        var commit = git?.StandardOutput.ReadToEnd().Trim();
+        var output = git?.StandardOutput.ReadToEnd().Trim();
         git?.WaitForExit();
-        return string.IsNullOrWhiteSpace(commit) ? "ukendt" : commit;
+        return output;
     }
     catch (Exception)
     {
-        return "ukendt";
+        return null;
     }
 }
 

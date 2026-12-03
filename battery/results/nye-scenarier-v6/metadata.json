@@ -1,0 +1,19 @@
+{
+  "StartedAt": "2026-12-02T17:42:30.8099266+01:00",
+  "FinishedAt": "2026-12-02T17:45:06.9766141+01:00",
+  "GraphId": "2012392",
+  "ScenarioFile": "battery/scenarios/su-faq-holdout.jsonc",
+  "ScenarioCount": 10,
+  "Modes": [
+    "DcrStrict",
+    "DcrGuided",
+    "LlmOnly"
+  ],
+  "Runs": 3,
+  "PromptVersion": "v6",
+  "Provider": "OpenAi",
+  "ModelId": "gpt-4.1-mini",
+  "Temperature": 0,
+  "GitCommit": "c92180a",
+  "ConfirmAllDrafts": false
+}

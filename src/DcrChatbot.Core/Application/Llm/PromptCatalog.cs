@@ -13,5 +13,11 @@ public static class PromptCatalog
     //     DcrGuided har ikke længere en prompt til beskeder uden emne; æøå
     //     i events skrives som de er i stedet for som escape-koder.
     // v4: ny prompt til routing af borgerens besked til en graf (MatchGraph).
-    public const string Version = "v4";
+    // v5: rettelser efter testbatteriet: matchningen går efter hvad borgeren
+    //     vil vide frem for fælles ord, en besked der ikke er et svar giver
+    //     ingen værdi, tidligere svar kan rettes i en besked, og DcrGuided
+    //     beholder alle relevante fakta. LlmOnly er uændret.
+    // v6: en rettelse af en del af et svar (fx kun efternavnet) giver hele
+    //     det rettede svar, ikke kun den rettede del.
+    public const string Version = "v6";
 }
