@@ -577,6 +577,10 @@
   color: white;
   background: #237f67;
 }
+.button--secondary {
+  color: #237f67;
+  background: #e8f3ee;
+}
 .button--wide {
   width: 100%;
 }
@@ -884,6 +888,7 @@
   padding: 9px 10px;
   color: #29443b;
   font-size: 11px;
+  background: white;
   border: 1px solid #d7e5dc;
   border-radius: 7px;
   outline: none;
@@ -1040,10 +1045,6 @@
 @keyframes return-dialog-fade {
   from { opacity: 0; }
   to { opacity: 1; }
-}
-.return-dialog__actions .button--secondary {
-  color: #237f67;
-  background: #e8f3ee;
 }
 .return-dialog__actions .button {
   cursor: pointer;
