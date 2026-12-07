@@ -95,14 +95,14 @@ internal sealed class DraftExecution(
             rejected = "Okay. Prøv at omformulere dit spørgsmål.";
         }
 
-        session.History.Add(new ChatMessage { Sender = "Bot", Content = rejected });
+        session.History.Add(new ChatMessage { Sender = ChatMessage.Bot, Content = rejected });
         return ToResponse(session, rejected, suggestions: suggestions);
     }
 
     private async Task<ChatResponse> HandleConfirmedDraftAsync(
         ChatSession session, PendingAnswer draft, CancellationToken cancellationToken)
     {
-        if (draft.ExecutionStatus is "Executing" or "Executed")
+        if (draft.ExecutionStatus is not ExecutionStatus.Pending)
         {
             throw new ChatConflictException("Denne kladde er allerede sendt til DCR og kan ikke udføres igen.");
         }
@@ -196,7 +196,7 @@ internal sealed class DraftExecution(
         var reply = string.Join("\n\n", revisionParts.Concat(replyParts));
         if (reply.Length > 0)
         {
-            session.History.Add(new ChatMessage { Sender = "Bot", Content = reply });
+            session.History.Add(new ChatMessage { Sender = ChatMessage.Bot, Content = reply });
         }
 
         // FAQ-match er ikke et svar, borgeren kan rette; det er alt andet.
@@ -237,7 +237,7 @@ internal sealed class DraftExecution(
             FaqGraph.GetAvailableTopicIds(state));
         session.PendingLabelsBeforeExecution = before.PendingLabels;
         session.AvailableTopicsBeforeExecution = before.AvailableTopics;
-        draft.ExecutionStatus = "Executing";
+        draft.ExecutionStatus = ExecutionStatus.Executing;
         await sessionStore.SaveSessionAsync(session, cancellationToken);
         try
         {
@@ -246,7 +246,7 @@ internal sealed class DraftExecution(
         }
         catch
         {
-            draft.ExecutionStatus = "Pending";
+            draft.ExecutionStatus = ExecutionStatus.Pending;
             session.PendingLabelsBeforeExecution = null;
             session.AvailableTopicsBeforeExecution = null;
             await sessionStore.SaveSessionAsync(session, cancellationToken);
@@ -256,7 +256,7 @@ internal sealed class DraftExecution(
         // Choice-eventet er nu udført i DCR. Gem det med det samme, så en
         // senere fejl ikke efterlader kladden som "Executing" for evigt.
         // Tilstanden markeres som forældet, indtil den nye er hentet.
-        draft.ExecutionStatus = "Executed";
+        draft.ExecutionStatus = ExecutionStatus.Executed;
         trace.RecordOutcome("event_executed");
         session.PendingAnswersQueue.Remove(draft);
         session.IsGraphStateStale = true;

@@ -11,11 +11,6 @@ public class ChatRequest
     public string? ReturnToMessageId { get; set; }
     public ExecutionMode Mode { get; set; } = ExecutionMode.DcrStrict;
 
-    /// <summary>
-    /// Håndterer to-faset bekræftelse / rettelse jf. FR-HITL-1 og FR-HITL-2.
-    /// Værdier: null, "confirm", "reject", "revise".
-    /// </summary>
-    public string? Action { get; set; }
     public string? TargetPendingAnswerId { get; set; }
 
     /// <summary>

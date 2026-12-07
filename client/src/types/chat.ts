@@ -72,8 +72,6 @@ export interface PendingAnswer {
   proposedValue: string
   /** Det nuværende svar, når kladden retter et tidligere svar. */
   previousValue?: string | null
-  explanation?: string | null
-  isConfirmed: boolean
   isAutoInferred: boolean
   isEventMatch: boolean
 }
@@ -83,7 +81,6 @@ export interface ChatRequest {
   messageId?: string | null
   message: string
   mode: ExecutionMode
-  action?: 'confirm' | 'reject' | 'revise' | null
   targetPendingAnswerId?: string | null
   eventId?: string | null
 }

@@ -142,7 +142,7 @@ public sealed class ChatService(
                 return llmOnly.Complete(session, message, reply);
             }
 
-            session.History.Add(new ChatMessage { MessageId = request.MessageId, Sender = "User", Content = message });
+            session.History.Add(new ChatMessage { MessageId = request.MessageId, Sender = ChatMessage.User, Content = message });
             if (session.PendingGraphSwitch is not null)
             {
                 return await ResolveGraphSwitchAsync(session, message, request.MessageId, cancellationToken);
@@ -191,13 +191,13 @@ public sealed class ChatService(
         return await RunInSessionAsync(sessionId, async session =>
         {
             var existingDraft = DraftQueue.FindDraft(session, request.TargetPendingAnswerId);
-            if (existingDraft.ExecutionStatus is "Executing" or "Executed")
+            if (existingDraft.ExecutionStatus is not ExecutionStatus.Pending)
             {
                 throw new ChatConflictException("Denne kladde er allerede sendt til DCR og kan ikke rettes.");
             }
 
             session.PendingAnswersQueue.Remove(existingDraft);
-            session.History.Add(new ChatMessage { Sender = "User", Content = message });
+            session.History.Add(new ChatMessage { Sender = ChatMessage.User, Content = message });
             return await CreateDraftAsync(session, message, null, cancellationToken);
         }, cancellationToken);
     }
@@ -215,7 +215,7 @@ public sealed class ChatService(
 
             // Retter borgeren et svar, vil de blive i formularen.
             session.PendingGraphSwitch = null;
-            session.History.Add(new ChatMessage { Sender = "User", Content = message });
+            session.History.Add(new ChatMessage { Sender = ChatMessage.User, Content = message });
 
             // FR-HITL-2: spørg DCR, ikke sessionens kopi, om svaret stadig kan rettes.
             session.IsGraphStateStale = true;
@@ -225,7 +225,7 @@ public sealed class ChatService(
             if (refusal is not null)
             {
                 trace.RecordOutcome("edit_refused");
-                session.History.Add(new ChatMessage { Sender = "Bot", Content = refusal });
+                session.History.Add(new ChatMessage { Sender = ChatMessage.Bot, Content = refusal });
                 return ToResponse(session, refusal);
             }
 
@@ -256,11 +256,9 @@ public sealed class ChatService(
                 return ToResponse(session, $"Dit svar på '{dcrEvent.Label}' er allerede '{previousValue}'.");
             }
 
-            AnswerRevision.QueueRevision(session, dcrEvent, value!, previousValue);
+            var revision = AnswerRevision.QueueRevision(session, dcrEvent, value!, previousValue);
             trace.RecordOutcome("draft_created");
-            return ToResponse(
-                session,
-                $"Vil du ændre dit svar på '{dcrEvent.Label}' fra '{previousValue}' til '{value}'?");
+            return ToResponse(session, DescribeDraft(revision));
         }, cancellationToken);
     }
 
@@ -301,7 +299,7 @@ public sealed class ChatService(
             var nextQuestion = FaqGraph.GetNextAnswerablePendingEvent(session.CurrentGraphState, session.RecommendedTopicIds);
             var responseText = nextQuestion?.Label ?? "Okay, vi er gået tilbage hertil.";
             trace.RecordOutcome("returned_to_message");
-            session.History.Add(new ChatMessage { Sender = "Bot", Content = responseText });
+            session.History.Add(new ChatMessage { Sender = ChatMessage.Bot, Content = responseText });
             return ToResponse(session, responseText);
         }, cancellationToken);
     }

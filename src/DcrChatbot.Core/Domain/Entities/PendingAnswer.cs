@@ -1,3 +1,5 @@
+using DcrChatbot.Core.Domain.Enums;
+
 namespace DcrChatbot.Core.Domain.Entities;
 
 public class PendingAnswer
@@ -20,10 +22,8 @@ public class PendingAnswer
     /// (FR-HITL-2). Null for almindelige svar.
     /// </summary>
     public string? PreviousValue { get; set; }
-    public string? Explanation { get; set; }
     public string? SourceMessageId { get; set; }
-    public bool IsConfirmed { get; set; }
     public bool IsAutoInferred { get; set; }
     public bool IsEventMatch { get; set; }
-    public string ExecutionStatus { get; set; } = "Pending";
+    public ExecutionStatus ExecutionStatus { get; set; } = ExecutionStatus.Pending;
 }

@@ -10,33 +10,17 @@ namespace DcrChatbot.UnitTests;
 
 public sealed class GeminiLlmServiceTests
 {
-    [Theory]
-    [InlineData("I am 42 years old.", "Age")]
-    [InlineData("I live in Denmark.", "Country")]
-    [InlineData("My height is 180 cm.", "height")]
-    [InlineData("I am from Sweden.", "Country")]
-    [InlineData("My age is 29.", "Age")]
-    public async Task ExtractIntentAsync_MapsStructuredJsonToExpectedEvent(
-        string userMessage,
-        string expectedEventId)
+    [Fact]
+    public async Task ExtractValueAsync_SendsPrompt_AndMapsStructuredJson()
     {
         var handler = new RecordingHandler(_ => GeminiResponse(
-            $"{{\"MatchedEventId\":\"{expectedEventId}\",\"ExtractedValue\":\"42\"," +
-            "\"InferredReplies\":{},\"IsFaqQuestion\":false," +
-            "\"UserIntentExplanation\":\"Matched the available event.\"}"));
+            "{\"ExtractedValue\":\"42\",\"Explanation\":\"Alder\",\"InferredReplies\":{}}"));
         var service = CreateService(handler);
 
-        var (result, usage) = await service.ExtractIntentAsync(
-            userMessage,
-            [
-                new DcrEvent { Id = "Age", Label = "How old are you?" },
-                new DcrEvent { Id = "Country", Label = "What country are you in?" },
-                new DcrEvent { Id = "height", Label = "What is your height?" }
-            ],
-            CreateOptions());
+        var (result, usage) = await service.ExtractValueAsync(
+            "I am 42 years old.", new DcrEvent { Id = "Age", Label = "How old are you?", DataType = "int" }, [], CreateOptions());
 
-        Assert.Equal(expectedEventId, result.MatchedEventId);
-        Assert.False(result.IsFaqQuestion);
+        Assert.Equal("42", result.ExtractedValue);
         Assert.Equal(10, usage.PromptTokens);
         Assert.Equal(5, usage.CompletionTokens);
 
@@ -54,27 +38,27 @@ public sealed class GeminiLlmServiceTests
     }
 
     [Fact]
-    public async Task ExtractIntentAsync_ThrowsForInvalidJson()
+    public async Task ExtractValueAsync_ThrowsForInvalidJson()
     {
         var service = CreateService(new RecordingHandler(_ => GeminiResponse("not-json")));
 
         var exception = await Assert.ThrowsAsync<LlmProviderException>(() =>
-            service.ExtractIntentAsync("I am 42", [], CreateOptions()));
+            service.ExtractValueAsync("I am 42", new DcrEvent { Id = "Age", Label = "How old are you?", DataType = "int" }, [], CreateOptions()));
 
         Assert.Contains("invalid structured JSON", exception.Message);
     }
 
     [Fact]
-    public async Task ExtractIntentAsync_SendsAllowedValues_ButNotInternalDescription()
+    public async Task ExtractValueAsync_SendsAllowedValues_ButNotInternalDescription()
     {
         var handler = new RecordingHandler(_ => GeminiResponse(
-            "{\"MatchedEventId\":\"minSU\",\"ExtractedValue\":\"ja\",\"InferredReplies\":{}," +
-            "\"IsFaqQuestion\":false,\"UserIntentExplanation\":\"\"}"));
+            "{\"ExtractedValue\":\"ja\",\"Explanation\":\"\",\"InferredReplies\":{}}"));
         var service = CreateService(handler);
 
-        await service.ExtractIntentAsync(
+        await service.ExtractValueAsync(
             "Ja, jeg skal bruge minSU",
-            [new DcrEvent { Id = "minSU", Label = "minSU?", Description = "Intern note", DataType = "choice", ChoiceValues = "Ja (ja), Nej (nej)" }],
+            new DcrEvent { Id = "minSU", Label = "minSU?", Description = "Intern note", DataType = "choice", ChoiceValues = "Ja (ja), Nej (nej)" },
+            [],
             CreateOptions());
 
         using var requestBody = JsonDocument.Parse(handler.LastBody!);
@@ -88,21 +72,19 @@ public sealed class GeminiLlmServiceTests
     }
 
     [Fact]
-    public async Task ExtractIntentAsync_ToleratesNonStringValuesAndNullInferredReplies()
+    public async Task ExtractValueAsync_ToleratesNonStringValuesAndNullInferredReplies()
     {
         var service = CreateService(new RecordingHandler(_ => GeminiResponse(
-            "{\"MatchedEventId\":\"minSU\",\"ExtractedValue\":true,\"InferredReplies\":null," +
-            "\"IsFaqQuestion\":false,\"UserIntentExplanation\":\"\"}")));
+            "{\"ExtractedValue\":true,\"Explanation\":null,\"InferredReplies\":null}")));
 
-        var (result, _) = await service.ExtractIntentAsync("ja", [], CreateOptions());
+        var (result, _) = await service.ExtractValueAsync("ja", new DcrEvent { Id = "Age", Label = "How old are you?", DataType = "int" }, [], CreateOptions());
 
-        Assert.Equal("minSU", result.MatchedEventId);
         Assert.Equal("true", result.ExtractedValue);
         Assert.Empty(result.InferredReplies);
     }
 
     [Fact]
-    public async Task ExtractIntentAsync_ThrowsForProviderError()
+    public async Task ExtractValueAsync_ThrowsForProviderError()
     {
         var handler = new RecordingHandler(_ => new HttpResponseMessage(HttpStatusCode.BadRequest)
         {
@@ -111,7 +93,7 @@ public sealed class GeminiLlmServiceTests
         var service = CreateService(handler);
 
         var exception = await Assert.ThrowsAsync<LlmProviderException>(() =>
-            service.ExtractIntentAsync("I am 42", [], CreateOptions()));
+            service.ExtractValueAsync("I am 42", new DcrEvent { Id = "Age", Label = "How old are you?", DataType = "int" }, [], CreateOptions()));
 
         Assert.Contains("400", exception.Message);
     }

@@ -61,18 +61,6 @@ public sealed class LoggingLlmService(
             r => r.TokenUsage,
             _ => draft.EventId);
 
-    public Task<(LlmMatchResult MatchResult, TokenUsageResult TokenUsage)> ExtractIntentAsync(
-        string userMessage,
-        IEnumerable<DcrEvent> availableEvents,
-        LlmOptions options,
-        CancellationToken cancellationToken = default) =>
-        TrackAsync(
-            "ExtractIntent", options,
-            () => inner.ExtractIntentAsync(userMessage, availableEvents, options, cancellationToken),
-            r => r.TokenUsage,
-            r => r.MatchResult.MatchedEventId,
-            r => r.MatchResult.InferredReplies.Keys);
-
     // GenerateText bruges af DcrGuided og LlmOnly; med token-forbrug og
     // prompt-version kan alle tre tilstande sammenlignes på pris (NFR-4).
     public Task<(string Text, TokenUsageResult TokenUsage)> GenerateTextAsync(

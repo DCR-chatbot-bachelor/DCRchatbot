@@ -49,7 +49,6 @@ export function DraftConfirmation({
         <div>
           <span className="draft-card__label">Bekræft dit svar</span>
           <strong>{draft.proposedValue}</strong>
-          {draft.explanation && <p>{draft.explanation}</p>}
         </div>
       )}
       <div className="draft-card__actions">

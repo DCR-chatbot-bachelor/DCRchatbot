@@ -20,7 +20,7 @@ public sealed class OpenAiLlmServiceIntegrationTests
     [InlineData("Hvorfor skal jeg bruge minSU?", "minSU")]
     [InlineData("Hvordan kan jeg se, om min ansøgning er under behandling?", "ansøgning")]
     [InlineData("Det er første gang, jeg søger SU", "førstegang")]
-    public async Task ExtractIntentAsync_ReturnsExpectedEvent(
+    public async Task MatchEventAsync_ReturnsExpectedEvent(
         string userMessage,
         string expectedEventId)
     {
@@ -34,13 +34,13 @@ public sealed class OpenAiLlmServiceIntegrationTests
             new DcrEvent { Id = "ansøgning", Label = "Hvordan finder jeg ud af, om min ansøgning er under behandling?", DataType = "choice", ChoiceValues = "ja (ja), nej (nej)" }
         };
 
-        var (result, usage) = await service.ExtractIntentAsync(userMessage, availableEvents, options);
+        var (matchedEventId, usage) = await service.MatchEventAsync(userMessage, availableEvents, options);
 
         output.WriteLine($"Model: {options.OpenAi.ModelId}");
-        output.WriteLine($"Message matched event: {result.MatchedEventId}");
+        output.WriteLine($"Message matched event: {matchedEventId}");
         output.WriteLine($"Prompt tokens: {usage.PromptTokens}, completion tokens: {usage.CompletionTokens}");
 
-        Assert.Equal(expectedEventId, result.MatchedEventId);
+        Assert.Equal(expectedEventId, matchedEventId);
     }
 
     [Fact]

@@ -86,8 +86,8 @@ internal sealed class GraphNavigation(
             const string unavailable = "Jeg kan desværre ikke finde mine emner lige nu. Prøv igen om lidt.";
             trace.RecordRouting("catalog_unavailable", null, [], exception.GetType().Name);
             trace.RecordOutcome("catalog_unavailable");
-            session.History.Add(new ChatMessage { Sender = "User", Content = message });
-            session.History.Add(new ChatMessage { Sender = "Bot", Content = unavailable });
+            session.History.Add(new ChatMessage { Sender = ChatMessage.User, Content = message });
+            session.History.Add(new ChatMessage { Sender = ChatMessage.Bot, Content = unavailable });
             return new RoutingResult(message, ToResponse(session, unavailable));
         }
 
@@ -113,8 +113,8 @@ internal sealed class GraphNavigation(
                 : catalog.Count == 0
                     ? "Det kan jeg desværre ikke hjælpe med lige nu."
                     : "Det kan jeg desværre ikke hjælpe med. Jeg kan hjælpe dig med disse emner:";
-            session.History.Add(new ChatMessage { Sender = "User", Content = message });
-            session.History.Add(new ChatMessage { Sender = "Bot", Content = reply });
+            session.History.Add(new ChatMessage { Sender = ChatMessage.User, Content = message });
+            session.History.Add(new ChatMessage { Sender = ChatMessage.Bot, Content = reply });
             trace.RecordOutcome(outcome);
             return new RoutingResult(
                 message,
@@ -215,7 +215,7 @@ internal sealed class GraphNavigation(
     public ChatResponse ProposeStoppingForm(ChatSession session)
     {
         trace.RecordOutcome("graph_switch_proposed");
-        session.History.Add(new ChatMessage { Sender = "Bot", Content = StopFormQuestion });
+        session.History.Add(new ChatMessage { Sender = ChatMessage.Bot, Content = StopFormQuestion });
         return ToResponse(session, StopFormQuestion);
     }
 
@@ -254,7 +254,7 @@ internal sealed class GraphNavigation(
                 ? "Okay, så fortsætter vi."
                 : $"Okay, så fortsætter vi: {openQuestion.Label}";
             trace.RecordOutcome("graph_switch_declined");
-            session.History.Add(new ChatMessage { Sender = "Bot", Content = reply });
+            session.History.Add(new ChatMessage { Sender = ChatMessage.Bot, Content = reply });
             return new StopFormResult(ToResponse(session, reply), null);
         }
 

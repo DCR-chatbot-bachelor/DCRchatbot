@@ -85,26 +85,6 @@ public sealed class GeminiLlmService : ILlmService
         return (LlmIntentPrompt.ParseConfirmation(text, "Gemini"), usage);
     }
 
-    public async Task<(LlmMatchResult MatchResult, TokenUsageResult TokenUsage)> ExtractIntentAsync(
-        string userMessage,
-        IEnumerable<DcrEvent> availableEvents,
-        LlmOptions options,
-        CancellationToken cancellationToken = default)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(userMessage);
-        ArgumentNullException.ThrowIfNull(availableEvents);
-        ValidateOptions(options);
-
-        var prompt = LlmIntentPrompt.BuildIntentPrompt(userMessage, availableEvents);
-        var (text, usage) = await SendPromptAsync(
-            prompt,
-            options,
-            jsonResponse: true,
-            cancellationToken);
-        var result = LlmIntentPrompt.DeserializeMatchResult(text, "Gemini");
-        return (result, usage);
-    }
-
     public async Task<(string Text, TokenUsageResult TokenUsage)> GenerateTextAsync(
         string prompt,
         LlmOptions options,

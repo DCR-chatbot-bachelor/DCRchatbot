@@ -22,7 +22,7 @@ public sealed class GeminiLlmServiceIntegrationTests
     [InlineData("My height is 180 cm.", "height")]
     [InlineData("I am from Sweden.", "Country")]
     [InlineData("My age is 29.", "Age")]
-    public async Task ExtractIntentAsync_ReturnsExpectedEvent(
+    public async Task MatchEventAsync_ReturnsExpectedEvent(
         string userMessage,
         string expectedEventId)
     {
@@ -50,15 +50,15 @@ public sealed class GeminiLlmServiceIntegrationTests
             new DcrEvent { Id = "height", Label = "What is your height?" }
         };
 
-        var (result, usage) = await service.ExtractIntentAsync(
+        var (matchedEventId, usage) = await service.MatchEventAsync(
             userMessage,
             availableEvents,
             options);
 
-        output.WriteLine($"Message matched event: {result.MatchedEventId}");
+        output.WriteLine($"Message matched event: {matchedEventId}");
         output.WriteLine($"Prompt tokens: {usage.PromptTokens}");
         output.WriteLine($"Completion tokens: {usage.CompletionTokens}");
 
-        Assert.Equal(expectedEventId, result.MatchedEventId);
+        Assert.Equal(expectedEventId, matchedEventId);
     }
 }

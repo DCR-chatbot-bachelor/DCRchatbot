@@ -89,8 +89,13 @@ public class ChatSession
 
 public class ChatMessage
 {
+    public const string User = "User";
+    public const string Bot = "Bot";
+
     public string? MessageId { get; set; }
-    public string Sender { get; set; } = string.Empty; // "User" eller "Bot"
+
+    /// <summary>ChatMessage.User eller ChatMessage.Bot.</summary>
+    public string Sender { get; set; } = string.Empty;
     public string Content { get; set; } = string.Empty;
     public DateTime Timestamp { get; set; } = DateTime.UtcNow;
 }

@@ -19,5 +19,8 @@ public static class PromptCatalog
     //     beholder alle relevante fakta. LlmOnly er uændret.
     // v6: en rettelse af en del af et svar (fx kun efternavnet) giver hele
     //     det rettede svar, ikke kun den rettede del.
+    //     Senere er den ubrugte intent-prompt (ExtractIntent) fjernet. Den blev
+    //     aldrig sendt, så de prompts, modellen får, er uændrede, og
+    //     versionen er stadig v6; kun hashen i PromptSnapshotTests er ny.
     public const string Version = "v6";
 }
