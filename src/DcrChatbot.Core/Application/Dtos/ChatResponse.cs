@@ -36,3 +36,36 @@ public class ChatResponse
     public List<DcrEvent> ExecutedEvents { get; set; } = new();
     public bool IsEnded { get; set; }
 }
+
+/// <summary>
+/// Et svar, der netop er udført i DCR. Frontenden viser det som et svar-kort
+/// med en Ret-knap (FR-HITL-2).
+/// </summary>
+public class AnsweredQuestion
+{
+    public string EventId { get; set; } = string.Empty;
+    public string Question { get; set; } = string.Empty;
+    public string Value { get; set; } = string.Empty;
+    public bool IsAutoInferred { get; set; }
+    public string? SourceMessageId { get; set; }
+}
+
+/// <summary>
+/// Et emne, borgeren kan spørge om, taget direkte fra grafens events.
+/// Vises som en knap, når botten ikke kan matche en besked (FR-LLM-3).
+/// </summary>
+public class Suggestion
+{
+    public string EventId { get; set; } = string.Empty;
+    public string Label { get; set; } = string.Empty;
+}
+
+/// <summary>
+/// Et gyldigt svar på det choice-spørgsmål, botten lige har stillet, taget
+/// fra grafens choiceValues. Vises som en knap, borgeren kan trykke på.
+/// </summary>
+public class AnswerOption
+{
+    public string Label { get; set; } = string.Empty;
+    public string Value { get; set; } = string.Empty;
+}
