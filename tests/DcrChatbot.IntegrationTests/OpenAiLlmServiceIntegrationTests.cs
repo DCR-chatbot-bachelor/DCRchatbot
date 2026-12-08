@@ -71,6 +71,8 @@ public sealed class OpenAiLlmServiceIntegrationTests
     {
         var configuration = new ConfigurationBuilder()
             .AddUserSecrets("DcrChatbot-WebApi")
+            // I CI kommer nøglerne som miljøvariabler (fx Llm__OpenAi__ApiKey).
+            .AddEnvironmentVariables()
             .Build();
         var options = configuration.GetSection(LlmOptions.SectionName).Get<LlmOptions>()
             ?? throw new InvalidOperationException("Llm options were not found in User Secrets.");

@@ -1,0 +1,58 @@
+# Integrationstestene kalder rigtige API'er (OpenAI og DCR), koster tokens og
+# kan svinge en smule med LLM'ens svar. Derfor startes de kun manuelt:
+# Actions -> Integration tests -> Run workflow.
+#
+# Nøglerne lægges som repository secrets under Settings -> Secrets and
+# variables -> Actions. Testene læser dem som miljøvariabler, hvor __ svarer
+# til : i konfigurationen (fx Llm__OpenAi__ApiKey = Llm:OpenAi:ApiKey).
+name: Integration tests
+
+on:
+  workflow_dispatch:
+    inputs:
+      include-gemini:
+        description: "Kør også Gemini-testene (kræver secret LLM_API_KEY)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  integration:
+    name: Integrationstests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Integration tests
+        env:
+          Llm__OpenAi__ApiKey: ${{ secrets.LLM_OPENAI_API_KEY }}
+          Llm__ApiKey: ${{ secrets.LLM_API_KEY }}
+          Dcr__RootUrl: ${{ secrets.DCR_ROOT_URL }}
+          Dcr__ApiKey: ${{ secrets.DCR_API_KEY }}
+          Dcr__Token: ${{ secrets.DCR_TOKEN }}
+          FILTER: ${{ inputs.include-gemini && 'Category=Integration' || 'Category=Integration&FullyQualifiedName!~Gemini' }}
+        run: >-
+          dotnet test tests/DcrChatbot.IntegrationTests/DcrChatbot.IntegrationTests.csproj
+          --configuration Release
+          --filter "$FILTER"
+          --logger "trx;LogFileName=integration-tests.trx"
+          --logger "console;verbosity=normal"
+          --results-directory test-results
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: integration-test-results
+          path: test-results
+          if-no-files-found: ignore
