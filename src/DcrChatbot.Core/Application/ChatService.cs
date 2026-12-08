@@ -159,7 +159,7 @@ public sealed class ChatService(
                 if (answer is null)
                 {
                     throw new ChatConflictException(
-                        "Kladde skal bekræftes, afvises eller rettes, før næste besked kan behandles.");
+                        "Kladde skal bekræftes eller afvises, før næste besked kan behandles.");
                 }
 
                 return await draftExecution.ResolveAsync(
