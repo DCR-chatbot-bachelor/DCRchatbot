@@ -26,6 +26,8 @@ public sealed class DcrRepositoryClientIntegrationTests
         // 1. Build configuration loading from WebApi User Secrets
         var config = new ConfigurationBuilder()
             .AddUserSecrets("DcrChatbot-WebApi") // Ensure this matches the User Secrets ID of your WebApi project
+            // I CI kommer nøglerne som miljøvariabler (fx Llm__OpenAi__ApiKey).
+            .AddEnvironmentVariables()
             .Build();
             
         _options = config.GetSection("Dcr").Get<DcrOptions>()

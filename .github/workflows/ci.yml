@@ -1,0 +1,130 @@
+# CI/CD: bygger og tester ved hver pull request mod dev og main, og når der
+# merges ind i dem. Efter en merge bygges API og klient som artefakter, der
+# kan downloades fra kørslen under Actions.
+#
+# Kun unit tests køres her. Integrationstestene og batteriet kalder rigtige
+# API'er og kører derfor ikke automatisk (se integration-tests.yml).
+name: CI
+
+on:
+  pull_request:
+    branches: [dev, main]
+  push:
+    branches: [dev, main]
+
+# En ny push til samme PR eller branch afbryder den kørsel, der allerede er i gang.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_VERSION: "10.0.x"
+  NODE_VERSION: "24"
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  backend:
+    name: Backend
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Restore
+        run: dotnet restore DcrChatbot.slnx
+
+      # Hele løsningen bygges, så compile-fejl i integrationstestene og
+      # batteriet også fanges, selvom de ikke køres her.
+      - name: Build
+        run: dotnet build DcrChatbot.slnx --configuration Release --no-restore
+
+      - name: Unit tests
+        run: >-
+          dotnet test tests/DcrChatbot.UnitTests/DcrChatbot.UnitTests.csproj
+          --configuration Release --no-build
+          --logger "trx;LogFileName=unit-tests.trx"
+          --results-directory test-results
+
+      # Gemmes også, når testene fejler, så man kan se hvilken test og hvorfor.
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: unit-test-results
+          path: test-results
+          if-no-files-found: ignore
+
+  client:
+    name: Klient
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+
+      - name: Install
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      # tsc -b && vite build: typetjekker og bygger.
+      - name: Build
+        run: npm run build
+
+  artifacts:
+    name: Byg artefakter
+    # Kun efter en merge til dev eller main, og kun hvis begge jobs er grønne.
+    if: github.event_name == 'push'
+    needs: [backend, client]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+
+      # appsettings.json kommer med; API-nøgler gør ikke, de sættes på serveren.
+      - name: Publish API
+        run: dotnet publish src/DcrChatbot.WebApi/DcrChatbot.WebApi.csproj --configuration Release --output publish/api
+
+      - name: Build client
+        working-directory: client
+        run: |
+          npm ci
+          npm run build
+
+      - name: Upload API
+        uses: actions/upload-artifact@v5
+        with:
+          name: api-${{ github.ref_name }}-${{ github.sha }}
+          path: publish/api
+          retention-days: 30
+
+      - name: Upload client
+        uses: actions/upload-artifact@v5
+        with:
+          name: client-${{ github.ref_name }}-${{ github.sha }}
+          path: client/dist
+          retention-days: 30
