@@ -101,15 +101,3 @@ export async function returnToMessage(
     body: JSON.stringify({ returnToMessageId: messageId }),
   })
 }
-
-export async function reviseChatDraft(
-  chatRequest: ChatRequest,
-): Promise<ChatResponse> {
-  return request<ChatResponse>('/api/chat/revise', {
-    method: 'POST',
-    headers: {
-      'X-Session-Id': chatRequest.sessionId ?? '',
-    },
-    body: JSON.stringify(chatRequest),
-  })
-}

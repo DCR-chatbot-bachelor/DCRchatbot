@@ -182,26 +182,6 @@ public sealed class ChatService(
         CancellationToken cancellationToken = default) =>
         ResolveDraftAsync(sessionId, pendingAnswerId, false, cancellationToken);
 
-    public async Task<ChatResponse> ReviseDraftAsync(
-        string sessionId,
-        ChatRequest request,
-        CancellationToken cancellationToken = default)
-    {
-        var message = RequireValue(request.Message, "Den reviderede besked må ikke være tom.");
-        return await RunInSessionAsync(sessionId, async session =>
-        {
-            var existingDraft = DraftQueue.FindDraft(session, request.TargetPendingAnswerId);
-            if (existingDraft.ExecutionStatus is not ExecutionStatus.Pending)
-            {
-                throw new ChatConflictException("Denne kladde er allerede sendt til DCR og kan ikke rettes.");
-            }
-
-            session.PendingAnswersQueue.Remove(existingDraft);
-            session.History.Add(new ChatMessage { Sender = ChatMessage.User, Content = message });
-            return await CreateDraftAsync(session, message, null, cancellationToken);
-        }, cancellationToken);
-    }
-
     public async Task<ChatResponse> EditAnswerAsync(
         string sessionId,
         ChatRequest request,

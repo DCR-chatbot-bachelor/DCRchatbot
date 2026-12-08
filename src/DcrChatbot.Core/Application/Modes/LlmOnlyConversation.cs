@@ -17,9 +17,6 @@ internal sealed class LlmOnlyConversation(ILlmService llmService, LlmOptions llm
 
     private const int HistoryLength = 20;
 
-    public async Task<ChatResponse> ReplyAsync(ChatSession session, string message, CancellationToken cancellationToken) =>
-        Complete(session, message, await GenerateReplyAsync(session, message, cancellationToken));
-
     // Svaret genereres uden at blive gemt, så ChatService kan skifte graf
     // og spørge igen, hvis grafens viden ikke dækkede beskeden.
     public async Task<string> GenerateReplyAsync(ChatSession session, string message, CancellationToken cancellationToken)

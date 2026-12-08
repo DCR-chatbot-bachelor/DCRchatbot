@@ -35,11 +35,6 @@ public sealed class TracingChatService(
         TraceAsync("reject", sessionId, null,
             () => inner.RejectDraftAsync(sessionId, pendingAnswerId, cancellationToken));
 
-    public Task<ChatResponse> ReviseDraftAsync(
-        string sessionId, ChatRequest request, CancellationToken cancellationToken = default) =>
-        TraceAsync("revise", sessionId, request.Message,
-            () => inner.ReviseDraftAsync(sessionId, request, cancellationToken));
-
     public Task<ChatResponse> EditAnswerAsync(
         string sessionId, ChatRequest request, CancellationToken cancellationToken = default) =>
         TraceAsync("edit", sessionId, request.Message,
