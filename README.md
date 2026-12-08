@@ -15,10 +15,18 @@ Initialize User Secrets once from the repository root:
 
 ```powershell
 dotnet user-secrets init --project .\src\DcrChatbot.WebApi
-dotnet user-secrets set "Llm:ApiKey" "your-gemini-api-key" --project .\src\DcrChatbot.WebApi
-dotnet user-secrets set "Llm:ModelId" "your-model-id" --project .\src\DcrChatbot.WebApi
+dotnet user-secrets set "Llm:OpenAi:ApiKey" "your-openai-api-key" --project .\src\DcrChatbot.WebApi
 dotnet user-secrets set "Dcr:ApiKey" "your-api-key" --project .\src\DcrChatbot.WebApi
 dotnet user-secrets set "Dcr:Token" "your-bearer-token" --project .\src\DcrChatbot.WebApi
+```
+
+The LLM provider is chosen with `Llm:Provider` in `appsettings.json` (NFR-2).
+OpenAI (`OpenAi`) is the default and uses `Llm:OpenAi:ModelId`. To use Google
+Gemini instead, set `Llm:Provider` to `Gemini` and store its key in
+`Llm:ApiKey`; the model is set with `Llm:ModelId`:
+
+```powershell
+dotnet user-secrets set "Llm:ApiKey" "your-gemini-api-key" --project .\src\DcrChatbot.WebApi
 ```
 
 Set the DCR URL in `appsettings.json` or override it locally:

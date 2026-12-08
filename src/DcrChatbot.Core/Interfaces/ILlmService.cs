@@ -48,15 +48,6 @@ public interface ILlmService
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Trækker intention og værdier ud af borgerens fritekst som et struktureret objekt (FR-LLM-2, NFR-4).
-    /// </summary>
-    Task<(LlmMatchResult MatchResult, TokenUsageResult TokenUsage)> ExtractIntentAsync(
-        string userMessage,
-        IEnumerable<DcrEvent> availableEvents,
-        LlmOptions options,
-        CancellationToken cancellationToken = default);
-
-    /// <summary>
     /// Genererer fritekst (fx svar i DcrGuided og LlmOnly). Returnerer også
     /// token-forbruget, så alle tilstande kan sammenlignes på pris (NFR-4).
     /// </summary>

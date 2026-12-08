@@ -42,47 +42,6 @@ internal static class LlmIntentPrompt
             ? "You map user messages to available DCR events. Never invent event IDs."
             : options.SystemPrompt;
 
-    public static string BuildIntentPrompt(string userMessage, IEnumerable<DcrEvent> availableEvents)
-    {
-        // allowedValues kommer fra samme parsing som EventValidator bruger,
-        // så modellen kun kan foreslå værdier, guardrailen også accepterer.
-        // Description sendes ikke: det er DCR's dokumentationsfelt og kan
-        // indeholde interne noter, som ikke skal ud til en ekstern udbyder.
-        var events = availableEvents
-            .Select(dcrEvent => new
-            {
-                id = dcrEvent.Id,
-                label = dcrEvent.Label,
-                dataType = dcrEvent.DataType,
-                allowedValues = EventValidator.GetChoiceValues(dcrEvent)
-            })
-            .ToArray();
-
-        return $"""
-            User message:
-            {userMessage}
-
-            Available events:
-            {ToPromptJson(events)}
-
-            Match the user's message to the best available event and extract
-            only the value for that event. For example, if the user says
-            "Jeg er 18 år" for an integer event, return "18", not the full
-            sentence. For a date, return the date value. For free text, return
-            the user's relevant answer. Return null values when the message
-            does not answer an available event.
-
-            Return only a JSON object with exactly these fields:
-            MatchedEventId (string or null), ExtractedValue (string or null),
-            InferredReplies (object mapping event IDs to string values),
-            IsFaqQuestion (boolean), UserIntentExplanation (short string).
-            MatchedEventId must be null when no available event matches.
-            ExtractedValue must be exactly one of the matched event's allowedValues,
-            or null when the user did not clearly give one of them.
-            All values in ExtractedValue and InferredReplies must be JSON strings.
-            """;
-    }
-
     // Finder kun spørgsmålet; borgerens bekræftelse er selve svaret.
     public static string BuildMatchEventPrompt(string userMessage, IEnumerable<DcrEvent> availableEvents)
     {
@@ -289,28 +248,6 @@ internal static class LlmIntentPrompt
             JsonValueKind.False => false,
             _ => null
         };
-
-    public static LlmMatchResult DeserializeMatchResult(string text, string providerName)
-    {
-        var json = StripCodeFence(text);
-        try
-        {
-            var result = JsonSerializer.Deserialize<LlmMatchResult>(json, MatchResultJsonOptions)
-                ?? throw new LlmProviderException($"{providerName} returned an empty JSON result.");
-            if (result.InferredReplies is null)
-            {
-                result.InferredReplies = new();
-            }
-
-            return result;
-        }
-        catch (JsonException exception)
-        {
-            throw new LlmProviderException(
-                $"{providerName} returned invalid structured JSON.",
-                exception);
-        }
-    }
 
     private static T Deserialize<T>(string text, string providerName)
     {

@@ -17,7 +17,7 @@ public sealed class PromptSnapshotTests
 {
     // Hashen af alle prompts i PromptCatalog.Version.
     private const string ExpectedVersion = "v6";
-    private const string ExpectedHash = "575BF17A7679DFB3";
+    private const string ExpectedHash = "4DC832CD4ACBF20A";
 
     [Fact]
     public void Prompts_MatchTheirVersion()
@@ -43,7 +43,6 @@ public sealed class PromptSnapshotTests
         {
             LlmIntentPrompt.BuildSystemPrompt(options),
             LlmIntentPrompt.TextSystemPrompt,
-            LlmIntentPrompt.BuildIntentPrompt("besked", [question, other]),
             LlmIntentPrompt.BuildMatchEventPrompt("besked", [question]),
             LlmIntentPrompt.BuildMatchGraphPrompt("besked", [new GraphCatalogEntry { GraphId = "g", Title = "SU", Topics = ["Spørgsmål?"] }]),
             LlmIntentPrompt.BuildValuePrompt("besked", question, [other]),

@@ -1,3 +1,5 @@
+using DcrChatbot.Core.Domain.Entities;
+
 namespace DcrChatbot.Core.Application.Tracing;
 
 public sealed record ReplayMessage(DateTimeOffset Timestamp, string Sender, string Content);
@@ -23,13 +25,13 @@ public static class ConversationReplay
                 };
             if (userText is not null)
             {
-                messages.Add(new ReplayMessage(record.Timestamp, "User", userText));
+                messages.Add(new ReplayMessage(record.Timestamp, ChatMessage.User, userText));
             }
 
             var botText = record.Error is not null ? $"[Fejl: {record.Error}]" : record.Reply;
             if (!string.IsNullOrWhiteSpace(botText))
             {
-                messages.Add(new ReplayMessage(record.Timestamp, "Bot", botText));
+                messages.Add(new ReplayMessage(record.Timestamp, ChatMessage.Bot, botText));
             }
         }
 

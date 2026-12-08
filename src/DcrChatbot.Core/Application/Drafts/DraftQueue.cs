@@ -1,3 +1,4 @@
+using DcrChatbot.Core.Domain.Enums;
 using DcrChatbot.Core.Application.DcrEngine;
 using DcrChatbot.Core.Application.Tracing;
 using DcrChatbot.Core.Domain.Entities;
@@ -90,7 +91,7 @@ public static class DraftQueue
         {
             // En rettelse gælder et svar, der allerede er udført, så "udført"
             // gør den ikke ugyldig; ellers er reglerne de samme.
-            if (draft.ExecutionStatus != "Pending")
+            if (draft.ExecutionStatus != ExecutionStatus.Pending)
             {
                 return false;
             }
@@ -120,7 +121,7 @@ public static class DraftQueue
     private static void ParkBlockedDrafts(ChatSession session)
     {
         var blocked = session.PendingAnswersQueue
-            .Where(draft => draft.ExecutionStatus == "Pending" &&
+            .Where(draft => draft.ExecutionStatus == ExecutionStatus.Pending &&
                             draft.IsAutoInferred &&
                             session.CurrentGraphState?.GetEvent(draft.EventId)?.IsEnabled != true)
             .ToList();
@@ -168,7 +169,7 @@ public static class DraftQueue
         {
             var front = session.PendingAnswersQueue[0];
             var dcrEvent = session.CurrentGraphState?.GetEvent(front.EventId);
-            if (front.ExecutionStatus != "Pending" || dcrEvent?.IsEnabled == true)
+            if (front.ExecutionStatus != ExecutionStatus.Pending || dcrEvent?.IsEnabled == true)
             {
                 break;
             }

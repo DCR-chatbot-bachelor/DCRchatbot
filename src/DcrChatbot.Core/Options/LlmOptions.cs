@@ -10,7 +10,7 @@ public sealed class LlmOptions
         _ => ModelId
     };
 
-    public LlmProvider Provider { get; set; } = LlmProvider.Gemini;
+    public LlmProvider Provider { get; set; } = LlmProvider.OpenAi;
 
     // ApiKey og ModelId gælder Gemini; OpenAI har sine egne under Llm:OpenAi.
     // Hvilken nøgle der er påkrævet, afhænger af Provider og valideres ved opstart.

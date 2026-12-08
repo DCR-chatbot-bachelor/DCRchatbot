@@ -21,11 +21,6 @@ public interface IChatService
         string? pendingAnswerId,
         CancellationToken cancellationToken = default);
 
-    Task<ChatResponse> ReviseDraftAsync(
-        string sessionId,
-        ChatRequest request,
-        CancellationToken cancellationToken = default);
-
     /// <summary>
     /// Laver en kladde, der retter et tidligere udført svar (FR-HITL-2).
     /// Kan svaret ikke længere rettes, forklarer svaret hvorfor.

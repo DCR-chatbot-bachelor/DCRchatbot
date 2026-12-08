@@ -10,19 +10,18 @@ namespace DcrChatbot.UnitTests;
 public sealed class OpenAiLlmServiceTests
 {
     [Fact]
-    public async Task ExtractIntentAsync_SendsChatCompletionRequest_AndMapsStructuredJson()
+    public async Task ExtractValueAsync_SendsChatCompletionRequest_AndMapsStructuredJson()
     {
         var handler = new RecordingHandler(_ => OpenAiResponse(
-            "{\"MatchedEventId\":\"minSU\",\"ExtractedValue\":\"ja\",\"InferredReplies\":{}," +
-            "\"IsFaqQuestion\":false,\"UserIntentExplanation\":\"Matched.\"}"));
+            "{\"ExtractedValue\":\"ja\",\"Explanation\":\"\",\"InferredReplies\":{}}"));
         var service = CreateService(handler);
 
-        var (result, usage) = await service.ExtractIntentAsync(
-            "Hvorfor skal jeg bruge minSU?",
-            [new DcrEvent { Id = "minSU", Label = "minSU?", Description = "Intern note", DataType = "choice", ChoiceValues = "ja (ja), nej (nej)" }],
+        var (result, usage) = await service.ExtractValueAsync(
+            "Ja, jeg skal bruge minSU",
+            new DcrEvent { Id = "minSU", Label = "minSU?", Description = "Intern note", DataType = "choice", ChoiceValues = "ja (ja), nej (nej)" },
+            [],
             CreateOptions("gpt-4.1-mini"));
 
-        Assert.Equal("minSU", result.MatchedEventId);
         Assert.Equal("ja", result.ExtractedValue);
         Assert.Equal(12, usage.PromptTokens);
         Assert.Equal(7, usage.CompletionTokens);
@@ -43,14 +42,13 @@ public sealed class OpenAiLlmServiceTests
     [Theory]
     [InlineData("gpt-5-mini")]
     [InlineData("o4-mini")]
-    public async Task ExtractIntentAsync_OmitsTemperature_ForReasoningModels(string modelId)
+    public async Task ExtractValueAsync_OmitsTemperature_ForReasoningModels(string modelId)
     {
         var handler = new RecordingHandler(_ => OpenAiResponse(
-            "{\"MatchedEventId\":null,\"ExtractedValue\":null,\"InferredReplies\":{}," +
-            "\"IsFaqQuestion\":false,\"UserIntentExplanation\":\"\"}"));
+            "{\"ExtractedValue\":null,\"Explanation\":\"\",\"InferredReplies\":{}}"));
         var service = CreateService(handler);
 
-        await service.ExtractIntentAsync("hej", [], CreateOptions(modelId));
+        await service.ExtractValueAsync("hej", new DcrEvent { Id = "q", Label = "Spørgsmål?", DataType = "text" }, [], CreateOptions(modelId));
 
         using var body = JsonDocument.Parse(handler.LastBody!);
         Assert.False(body.RootElement.TryGetProperty("temperature", out _));
@@ -80,18 +78,18 @@ public sealed class OpenAiLlmServiceTests
     }
 
     [Fact]
-    public async Task ExtractIntentAsync_ThrowsForInvalidJson()
+    public async Task ExtractValueAsync_ThrowsForInvalidJson()
     {
         var service = CreateService(new RecordingHandler(_ => OpenAiResponse("not-json")));
 
         var exception = await Assert.ThrowsAsync<LlmProviderException>(() =>
-            service.ExtractIntentAsync("hej", [], CreateOptions("gpt-4.1-mini")));
+            service.ExtractValueAsync("hej", new DcrEvent { Id = "q", Label = "Spørgsmål?", DataType = "text" }, [], CreateOptions("gpt-4.1-mini")));
 
         Assert.Contains("OpenAI returned invalid structured JSON", exception.Message);
     }
 
     [Fact]
-    public async Task ExtractIntentAsync_ThrowsForProviderError()
+    public async Task ExtractValueAsync_ThrowsForProviderError()
     {
         var handler = new RecordingHandler(_ => new HttpResponseMessage(HttpStatusCode.Unauthorized)
         {
@@ -100,20 +98,20 @@ public sealed class OpenAiLlmServiceTests
         var service = CreateService(handler);
 
         var exception = await Assert.ThrowsAsync<LlmProviderException>(() =>
-            service.ExtractIntentAsync("hej", [], CreateOptions("gpt-4.1-mini")));
+            service.ExtractValueAsync("hej", new DcrEvent { Id = "q", Label = "Spørgsmål?", DataType = "text" }, [], CreateOptions("gpt-4.1-mini")));
 
         Assert.Contains("401", exception.Message);
     }
 
     [Fact]
-    public async Task ExtractIntentAsync_RequiresOpenAiApiKey()
+    public async Task ExtractValueAsync_RequiresOpenAiApiKey()
     {
         var service = CreateService(new RecordingHandler(_ => OpenAiResponse("{}")));
         var options = CreateOptions("gpt-4.1-mini");
         options.OpenAi.ApiKey = "";
 
         await Assert.ThrowsAnyAsync<ArgumentException>(() =>
-            service.ExtractIntentAsync("hej", [], options));
+            service.ExtractValueAsync("hej", new DcrEvent { Id = "q", Label = "Spørgsmål?", DataType = "text" }, [], options));
     }
 
     private static OpenAiLlmService CreateService(RecordingHandler handler) =>

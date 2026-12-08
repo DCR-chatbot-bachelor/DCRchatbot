@@ -37,12 +37,6 @@ public sealed class ChatController(IChatService chatService) : ControllerBase
         Ok(await chatService.RejectDraftAsync(
             RequireSessionId(), request?.TargetPendingAnswerId, cancellationToken));
 
-    [HttpPost("revise")]
-    public async Task<ActionResult<ChatResponse>> Revise(
-        [FromBody] ChatRequest request,
-        CancellationToken cancellationToken) =>
-        Ok(await chatService.ReviseDraftAsync(RequireSessionId(), request, cancellationToken));
-
     [HttpPost("edit")]
     public async Task<ActionResult<ChatResponse>> EditAnswer(
         [FromBody] ChatRequest request,

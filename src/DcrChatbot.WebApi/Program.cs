@@ -94,7 +94,7 @@ builder.Services.AddHttpClient<IDcrRepository, DcrRepositoryClient>((serviceProv
 
 // NFR-2: LLM-udbyderen vælges via Llm:Provider uden ændringer i Core.
 var llmProvider = builder.Configuration.GetValue<LlmProvider?>(
-    $"{LlmOptions.SectionName}:{nameof(LlmOptions.Provider)}") ?? LlmProvider.Gemini;
+    $"{LlmOptions.SectionName}:{nameof(LlmOptions.Provider)}") ?? LlmProvider.OpenAi;
 
 if (llmProvider == LlmProvider.OpenAi)
 {
